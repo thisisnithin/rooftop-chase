@@ -12,6 +12,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/LocalPlayer.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/StaticMesh.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -37,6 +38,11 @@ namespace
 	constexpr float JumpLeanStart = 10.f;		// degrees tipped back at take-off
 	constexpr float JumpLeanEnd = -5.f;			// degrees; negative is forward, reached as he lands
 	constexpr float JumpRiseMin = 600.f;		// cm/s; stops tiny hops and falls from snapping through the lean
+	constexpr float AirRateRising = 1.25f;		// fastest his legs go on the way up, so the leap still floats
+	constexpr float AirRateMax = 2.2f;			// and on the way down, finishing the last step
+	constexpr float AirRateMin = 0.8f;
+	constexpr float AirLookAhead = 3.f;			// seconds of flight checked for ground
+	constexpr float AirLookStep = 0.06f;
 	constexpr float RunPoseSpeed = 350.f;		// cm/s; above this he runs in his own style
 	constexpr float StandSpeed = 60.f;			// cm/s; below this he takes his stance
 	constexpr float StandBlend = 0.3f;
@@ -68,6 +74,17 @@ namespace
 	constexpr float HookRegrabDelay = 0.8f;		// seconds before the same hook can be used again
 	constexpr float HookMinHeight = 300.f;
 	constexpr float HookMinDistance = 500.f;
+	constexpr float GrabBuffer = 0.35f;			// seconds; pressing this early still grabs
+	constexpr float GrabReachTime = 0.22f;		// seconds from first touch to a firm hold
+	constexpr float ArmUpTime = 0.3f;			// seconds before that he raises his arm for it
+	constexpr float HangSwingSpeed = 3.2f;		// how fast his body swings under the bar, radians per second
+	constexpr float HangSwingFade = 0.55f;		// 1/s
+	constexpr float HangSwingMax = 58.f;		// degrees
+	constexpr float HangSwingPerSpeed = 58.f / 3500.f;	// degrees per cm/s he arrives with
+	constexpr float HangCameraDistance = 900.f;	// cm, far enough back to see the helicopter above him
+	constexpr float HangSway = 0.35f;			// how far his legs swing, 0 to 1
+	const FVector HangReach(0.f, 0.f, 110.f);	// cm from his middle to his raised hand, before the pose has settled
+	const FVector FeetPoint(0.f, 0.f, -92.f);	// the body tilts about here
 
 	/** Smoothing that behaves the same at any frame rate. */
 	float Ease(float Current, float Target, float Speed, float DeltaSeconds)
@@ -303,10 +320,16 @@ void AChaseHero::ReleaseLaunch()
 
 void AChaseHero::PressGrapple()
 {
-	if (bWaitingToStomp)
+	if (bWaitingToStomp || bHanging)
 	{
 		return;
 	}
+	if (GrabBar.IsValid())
+	{
+		bReaching = true;
+		return;
+	}
+	GrabWish = GrabBuffer;
 	if (ChaseMovement->IsGrappling())
 	{
 		ChaseMovement->StopGrapple();
@@ -333,15 +356,35 @@ void AChaseHero::ReleaseSprint()
 
 void AChaseHero::Restart()
 {
-	ChaseMovement->ResetMoves();
+	ClearMoves();
 	SetActorTransform(StartTransform, false, nullptr, ETeleportType::ResetPhysics);
-	Trauma = LandLeft = DipDepth = FallSpeed = SinkFall = HookCooldown = 0.f;
-	SetHookTarget(nullptr);
 	bWaitingToStomp = bStartKneeling;
 	if (Controller)
 	{
 		Controller->SetControlRotation(FRotator(bWaitingToStomp ? KneelViewPitch : -8.f, StartTransform.Rotator().Yaw, 0.f));
 	}
+	OnRestart.Broadcast();
+}
+
+void AChaseHero::RestartAt(const FTransform& Place)
+{
+	ClearMoves();
+	bWaitingToStomp = false;
+	SetActorTransform(Place, false, nullptr, ETeleportType::ResetPhysics);
+	ChaseMovement->Velocity = Place.GetUnitAxis(EAxis::X) * Tuning->JogSpeed;
+	if (Controller)
+	{
+		Controller->SetControlRotation(FRotator(-4.f, Place.Rotator().Yaw, 0.f));
+	}
+}
+
+void AChaseHero::ClearMoves()
+{
+	ChaseMovement->ResetMoves();
+	Trauma = LandLeft = DipDepth = FallSpeed = SinkFall = HookCooldown = StompLag = GrabWish = 0.f;
+	SetHookTarget(nullptr);
+	GrabBar = nullptr;
+	bHanging = bReaching = false;
 }
 
 FVector AChaseHero::GetLaunchDirection() const
@@ -355,6 +398,10 @@ FString AChaseHero::GetMoveName() const
 	if (bWaitingToStomp)
 	{
 		return TEXT("Kneel");
+	}
+	if (bHanging)
+	{
+		return TEXT("Hang");
 	}
 	switch (ChaseMovement->GetChaseMove())
 	{
@@ -423,6 +470,60 @@ void AChaseHero::FindHookTarget()
 	SetHookTarget(Best);
 }
 
+// --- Hanging from the helicopter ---------------------------------------------
+
+FVector AChaseHero::GetReachPoint() const
+{
+	return GetActorLocation() + HangReach;
+}
+
+void AChaseHero::SetGrabBar(USceneComponent* Bar, float Reach)
+{
+	if (bHanging)
+	{
+		return;
+	}
+	GrabBar = Bar;
+	GrabReach = Reach;
+	bReaching = Bar && (bReaching || GrabWish > 0.f);
+}
+
+void AChaseHero::StartHanging()
+{
+	bHanging = true;
+	bReaching = false;
+	GrabAge = -GetWorld()->GetDeltaSeconds();	// this frame's flight is already done
+	GrabFrom = GetActorLocation();
+	GrabSpeed = ChaseMovement->Velocity;
+	HandOffset = HangReach - FeetPoint;
+	SetHookTarget(nullptr);
+	ChaseMovement->StopMovementImmediately();
+	ChaseMovement->SetMovementMode(MOVE_None);
+}
+
+void AChaseHero::UpdateHanging(float DeltaSeconds)
+{
+	const USceneComponent* Bar = GrabBar.Get();
+	if (!Bar)
+	{
+		bHanging = false;
+		ChaseMovement->SetMovementMode(MOVE_Falling);
+		return;
+	}
+	GrabAge += DeltaSeconds;
+	const FRotator Facing(0.f, FMath::RInterpTo(GetActorRotation(), FRotator(0.f, Bar->GetComponentRotation().Yaw, 0.f), DeltaSeconds, 5.f).Yaw, 0.f);
+
+	// Where his hand is on the untilted body settles as the pose blends in. The swing is then put back exactly, so the hand stays on the bar.
+	const FVector Hand = GetActorQuat().UnrotateVector(GetMesh()->GetSocketLocation(TEXT("middle_01_r")) - GetActorLocation());
+	HandOffset = FMath::Lerp(HandOffset, BodyTilt.UnrotateVector(Hand - FeetPoint), 1.f - FMath::Exp(-10.f * DeltaSeconds));
+	const FVector Held = Bar->GetComponentLocation() - Facing.RotateVector(FeetPoint + BodyTilt.RotateVector(HandOffset));
+
+	// He flies on at his own speed while the hand closes the last bit.
+	const float Hold = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(GrabAge / GrabReachTime, 0.f, 1.f));
+	const FVector Flying = GrabFrom + GrabSpeed * FMath::Min(GrabAge, GrabReachTime) * (1.f - 0.5f * GrabAge / GrabReachTime);
+	// Not a teleport: that would tell the renderer he stands still, and motion blur would smear him as if he shook.
+	SetActorLocationAndRotation(Hold < 1.f ? FMath::Lerp(Flying, Held, Hold) : Held, Facing, false, nullptr, ETeleportType::None);
+}
 // --- Reactions ---------------------------------------------------------------
 
 void AChaseHero::HandleStomp(float Charge)
@@ -498,6 +599,60 @@ float AChaseHero::GetTimeToGround() const
 	return bHit && ChaseMovement->IsWalkable(Hit) ? Hit.Time * LandReach : -1.f;
 }
 
+void AChaseHero::StepFlight(FVector& Place, FVector& Speed, float Step) const
+{
+	const float Before = Speed.Z;
+	Speed.Z = FMath::Max(Before - Tuning->GetRiseGravity() * (Before < 0.f ? Tuning->FallGravity : 1.f) * Step, -Tuning->MaxFallSpeed);
+	Place += FVector(Speed.X, Speed.Y, 0.5f * (Before + Speed.Z)) * Step;
+}
+
+float AChaseHero::GetAirTimeLeft() const
+{
+	FVector Place = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	FVector Speed = ChaseMovement->Velocity;
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(ChaseAirTime), false, this);
+	for (float Time = 0.f; Time < AirLookAhead; Time += AirLookStep)
+	{
+		FVector Next = Place;
+		StepFlight(Next, Speed, AirLookStep);
+		FHitResult Hit;
+		if (Speed.Z < 0.f && GetWorld()->LineTraceSingleByChannel(Hit, Place, Next, ECC_Visibility, Params))
+		{
+			if (!ChaseMovement->IsWalkable(Hit))
+			{
+				return -1.f;
+			}
+			// Easing into a run makes the last stretch take a little longer than a plain fall.
+			const float Fall = -Speed.Z;
+			const float Soft = Tuning->SoftLandingSpeed;
+			const float Extra = IsSteering() && Fall > Soft ? Tuning->SoftLandingHeight * (2.f / (Fall + Soft) - 1.f / Fall) : 0.f;
+			return Time + Hit.Time * AirLookStep + FMath::Max(0.f, Extra);
+		}
+		Place = Next;
+	}
+	return -1.f;
+}
+
+float AChaseHero::GetAirRunRate() const
+{
+	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	const UAnimMontage* Montage = Anim && Pose == EHeroPose::Air ? Anim->GetCurrentActiveMontage() : nullptr;
+	const float Left = GetAirTimeLeft() - LandReach;
+	if (!Montage || !AirPose || Left <= 0.02f)
+	{
+		return 1.f;
+	}
+	// One loop of the clip is a step with each leg, and a leg is stretched out ahead at the start and the middle of it.
+	const float Step = AirPose->GetPlayLength() * 0.5f;
+	const float Done = Anim->Montage_GetPosition(Montage) / Step;
+	float Goal = FMath::CeilToFloat(Done + Left / Step - 0.05f);
+	if ((Goal - Done) * Step / Left > AirRateMax)
+	{
+		Goal -= 1.f;		// no time for another step
+	}
+	return FMath::Clamp((Goal - Done) * Step / Left, AirRateMin, ChaseMovement->Velocity.Z > 0.f ? AirRateRising : AirRateMax);
+}
+
 float AChaseHero::GetDip() const
 {
 	if (DipAge < DipDown)
@@ -533,7 +688,16 @@ void AChaseHero::Tick(float DeltaSeconds)
 	{
 		FallSpeed = 0.f;
 	}
-	if (ChaseMovement->IsGrappling())
+	GrabWish = FMath::Max(0.f, GrabWish - DeltaSeconds);
+	if (bReaching && GrabBar.IsValid() && FVector::DistSquared(GetReachPoint(), GrabBar->GetComponentLocation()) < FMath::Square(GrabReach))
+	{
+		StartHanging();
+	}
+	if (bHanging)
+	{
+		SetHookTarget(nullptr);
+	}
+	else if (ChaseMovement->IsGrappling())
 	{
 		HookCooldown = HookRegrabDelay;
 	}
@@ -544,6 +708,10 @@ void AChaseHero::Tick(float DeltaSeconds)
 	}
 	UpdateCamera(DeltaSeconds);
 	UpdatePose(DeltaSeconds);
+	if (bHanging)
+	{
+		UpdateHanging(DeltaSeconds);
+	}
 	UpdateRope();
 	UpdateDebris(DeltaSeconds);
 	UpdateDust(DeltaSeconds);
@@ -555,7 +723,7 @@ void AChaseHero::UpdateCamera(float DeltaSeconds)
 	const float Squeeze = 1.f - 0.25f * ChaseMovement->GetCharge();
 	const float Distance = bWaitingToStomp ? 430.f : FMath::Lerp(Tuning->CameraDistance, Tuning->CameraDistanceFast, Fast) * Squeeze;
 	const bool bSwinging = ChaseMovement->IsGrappling();
-	CameraArm->TargetArmLength = Ease(CameraArm->TargetArmLength, bSwinging ? Tuning->SwingCameraDistance : Distance, 5.f, DeltaSeconds);
+	CameraArm->TargetArmLength = Ease(CameraArm->TargetArmLength, bHanging ? HangCameraDistance : bSwinging ? Tuning->SwingCameraDistance : Distance, bHanging ? 2.f : 5.f, DeltaSeconds);
 	CameraArm->SocketOffset.Y = Ease(CameraArm->SocketOffset.Y, bSwinging ? Tuning->SwingCameraSide : 0.f, 4.f, DeltaSeconds);
 	Camera->SetFieldOfView(Ease(Camera->FieldOfView, FMath::Lerp(Tuning->FieldOfView, Tuning->FieldOfViewFast, Fast), 6.f, DeltaSeconds));
 
@@ -658,6 +826,20 @@ void AChaseHero::UpdatePose(float DeltaSeconds)
 	{
 		PlayPose(EHeroPose::Kneel, 0.05f);
 	}
+	else if (bHanging)
+	{
+		// The rope swing's pose. The speed he arrived with throws his body forward under the bar, then it dies down to a drift in the wind.
+		PlayPose(EHeroPose::Swing, 0.001f);
+		const float Throw = FMath::Clamp(FVector::DotProduct(GrabSpeed, GetActorForwardVector()) * HangSwingPerSpeed, -HangSwingMax, HangSwingMax);
+		const float Swing = FMath::Sin(GrabAge * HangSwingSpeed) * FMath::Exp(-HangSwingFade * GrabAge);
+		WantedTilt = FRotator(Throw * Swing, 0.f, 0.f).Quaternion();
+		SwingPhase = Ease(SwingPhase, FMath::Clamp(-0.2f + Swing + HangSway * FMath::Sin(GrabAge * 1.7f), -1.f, 1.f), 6.f, DeltaSeconds);
+		UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+		if (UAnimMontage* Montage = Anim ? Anim->GetCurrentActiveMontage() : nullptr)
+		{
+			Anim->Montage_SetPosition(Montage, (SwingPhase * 0.5f + 0.5f) * SwingClipEnd);
+		}
+	}
 	else if (MoveNow == EChaseMove::WallRun)
 	{
 		PlayPose(EHeroPose::Sprint, SprintRate);
@@ -685,9 +867,15 @@ void AChaseHero::UpdatePose(float DeltaSeconds)
 	else if (!ChaseMovement->IsMovingOnGround())
 	{
 		const float ToGround = ChaseMovement->Velocity.Z < -LandMinFall ? GetTimeToGround() : -1.f;
-		if (ToGround < 0.f)
+		const bool bArmUp = bReaching && GrabBar.IsValid()
+			&& FVector::Dist(GetReachPoint(), GrabBar->GetComponentLocation()) < GrabReach + Speed * ArmUpTime;
+		if (bArmUp)
 		{
-			PlayPose(EHeroPose::Air, 1.f);
+			PlayPose(EHeroPose::Swing, 0.001f);
+		}
+		else if (ToGround < 0.f)
+		{
+			PlayPose(EHeroPose::Air, GetAirRunRate());
 		}
 		else if (IsSteering())
 		{
@@ -828,7 +1016,9 @@ void AChaseHero::UpdateDust(float DeltaSeconds)
 	{
 		Dust->RemoveInstance(Dust->GetInstanceCount() - 1);
 	}
-	const FVector Eye = Camera->GetComponentLocation();
+	// Whatever camera is on screen, so the puffs also face a film or cutscene camera.
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	const FVector Eye = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : Camera->GetComponentLocation();
 	for (int32 Index = 0; Index < Puffs.Num(); ++Index)
 	{
 		FPuff& Puff = Puffs[Index];

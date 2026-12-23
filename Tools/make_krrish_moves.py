@@ -8,6 +8,7 @@ DST = '/Game/Krrish/Hero/Anims'
 IDLE = '/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle'
 FPS = 30
 AIR_SECONDS = 1.6                                              # two strides, about 0.8 s each as in the film
+AIR_KNEES = 0.6                                                # share of the outward knee spread to keep; 1 is as tracked
 opt = unreal.AnimPoseEvaluationOptions()
 
 # --- The air run: one stride of his leap in the horse race, tracked by Tools/read_leap_track.py. ------------------------
@@ -78,6 +79,7 @@ def air(t):
     lean(p, 'pelvis', -tilt_of(p, 'pelvis', 'neck_01'))              # upright here; the game tips him from back to forward
     for limb in a['dir']:
         n, child = limb.split('>'); way[n] = V(*a['dir'][limb]) * (1 - u) + V(*b['dir'][limb]) * u
+        if n[:-2] in ('thigh', 'calf'): way[n] = V(way[n].x * AIR_KNEES, way[n].y, way[n].z)       # knees closer together, same stride from the side
         now = (loc(p, child) - loc(p, n)).normal(); worst.append(math.degrees(math.acos(max(-1, min(1, now.dot(way[n].normal()))))))
         aim(p, n, child, way[n])
     for s in 'lr': straight_hand(p, s, way['lowerarm_' + s])

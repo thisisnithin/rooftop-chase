@@ -1,6 +1,9 @@
 #include "ChaseHUD.h"
 #include "ChaseHero.h"
+#include "ChaseHelicopter.h"
 #include "ChaseMovementComponent.h"
+#include "ChaseRoute.h"
+#include "EngineUtils.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -16,6 +19,79 @@ void AChaseHUD::DrawLabel(const FString& Text, float X, float Y, float Scale, co
 	DrawText(Text, Colour, Left, Y, Font, Scale);
 }
 
+namespace
+{
+	FString ToClock(float Seconds)
+	{
+		return FString::Printf(TEXT("%d:%04.1f"), FMath::FloorToInt32(Seconds / 60.f), FMath::Fmod(Seconds, 60.f));
+	}
+}
+
+void AChaseHUD::DrawHelicopterMark(const AChaseRoute& Route, float Size)
+{
+	const FVector Target = Route.GetHelicopter()->GetActorLocation();
+	const FVector ToTarget = Target - PlayerOwner->PlayerCameraManager->GetCameraLocation();
+	const FRotationMatrix View(PlayerOwner->PlayerCameraManager->GetCameraRotation());
+	const FString Metres = FString::Printf(TEXT("%.0f m"), FVector::Dist(Target, GetOwningPawn()->GetActorLocation()) / 100.f);
+	const FLinearColor Colour = FMath::Lerp(FLinearColor(1.f, 0.2f, 0.15f), FLinearColor(1.f, 0.9f, 0.6f), FMath::Clamp(Route.GetCloseness() * 2.f, 0.f, 1.f));
+	const FVector Mark = Project(Target);
+	const float Edge = 70.f * Size;
+	if (FVector::DotProduct(ToTarget, View.GetUnitAxis(EAxis::X)) > 0.f && Mark.X > Edge && Mark.X < Canvas->ClipX - Edge)
+	{
+		const float Y = FMath::Clamp(Mark.Y, 190.f * Size, Canvas->ClipY - 150.f * Size);
+		DrawLabel(Metres, Mark.X, Y - 62.f * Size, 1.9f * Size, Colour, true);
+		return;
+	}
+	// Out of view: an arrow at the side he should turn to.
+	const bool bRight = FVector::DotProduct(ToTarget, View.GetUnitAxis(EAxis::Y)) > 0.f;
+	DrawLabel(bRight ? Metres + TEXT("  >>") : TEXT("<<  ") + Metres, bRight ? Canvas->ClipX - 130.f * Size : 130.f * Size, Canvas->ClipY * 0.45f, 2.6f * Size, Colour, true);
+}
+
+void AChaseHUD::DrawChase(const AChaseRoute& Route, float Size)
+{
+	const float MidX = Canvas->ClipX * 0.5f;
+	const EChaseState State = Route.GetState();
+	if (State == EChaseState::Caught)
+	{
+		DrawLabel(TEXT("GOT IT"), MidX, Canvas->ClipY * 0.16f, 5.f * Size, FLinearColor(1.f, 0.9f, 0.6f), true);
+		DrawLabel(FString::Printf(TEXT("%s    falls %d    best %s"), *ToClock(Route.GetRunTime()), Route.GetFails(), *ToClock(Route.GetBestTime())), MidX, Canvas->ClipY * 0.26f, 2.4f * Size, FLinearColor::White, true);
+		DrawLabel(TEXT("R  -  run it again"), MidX, Canvas->ClipY * 0.86f, 2.2f * Size, FLinearColor::White, true);
+		return;
+	}
+	if (State == EChaseState::Waiting)
+	{
+		return;
+	}
+	DrawHelicopterMark(Route, Size);
+
+	// How close he is: full right behind them, empty when they are about to get away.
+	const float Width = 460.f * Size;
+	const float Top = 92.f * Size;
+	const float Close = Route.GetCloseness();
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.5f), MidX - Width * 0.5f - 3.f * Size, Top - 3.f * Size, Width + 6.f * Size, 20.f * Size);
+	DrawRect(FMath::Lerp(FLinearColor(1.f, 0.1f, 0.08f), FLinearColor(0.35f, 0.9f, 0.5f), FMath::Clamp(Close * 1.6f, 0.f, 1.f)), MidX - Width * 0.5f, Top, Width * Close, 14.f * Size);
+	DrawLabel(ToClock(Route.GetRunTime()), Canvas->ClipX - 170.f * Size, Top - 10.f * Size, 2.2f * Size, FLinearColor::White, false);
+
+	const float Seconds = Route.GetSecondsToLose();
+	if (Seconds >= 0.f)
+	{
+		DrawLabel(FString::Printf(TEXT("THEY ARE GETTING AWAY   %.0f"), FMath::CeilToFloat(Seconds)), MidX, Top + 28.f * Size, 2.6f * Size, FLinearColor(1.f, 0.25f, 0.2f), true);
+	}
+	if (State == EChaseState::Chasing && !Route.GetHint().IsEmpty())
+	{
+		DrawLabel(Route.GetHint(), MidX, Canvas->ClipY * 0.72f, 2.1f * Size, FLinearColor(1.f, 1.f, 1.f, 0.95f), true);
+	}
+	const float Dark = Route.GetDarkness();
+	if (Dark > 0.f)
+	{
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, Dark), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+	}
+	if (State == EChaseState::Failed)
+	{
+		DrawLabel(Route.GetFailText(), MidX, Canvas->ClipY * 0.4f, 4.5f * Size, FLinearColor(1.f, 0.25f, 0.2f), true);
+	}
+}
+
 void AChaseHUD::DrawHUD()
 {
 	Super::DrawHUD();
@@ -29,6 +105,16 @@ void AChaseHUD::DrawHUD()
 	const float MidY = Canvas->ClipY * 0.5f;
 	const UChaseMovementComponent* Movement = Hero->GetChaseMovement();
 
+	if (!ChaseRoute.IsValid())
+	{
+		const TActorIterator<AChaseRoute> Found(GetWorld());
+		ChaseRoute = Found ? *Found : nullptr;
+	}
+	if (const AChaseRoute* Route = ChaseRoute.Get(); Route && Route->GetHelicopter())
+	{
+		DrawChase(*Route, Size);
+	}
+
 	if (Hero->IsWaitingToStomp())
 	{
 		DrawLabel(TEXT("RIGHT MOUSE  -  STOMP"), MidX, Canvas->ClipY * 0.86f, 2.4f * Size, FLinearColor(1.f, 0.25f, 0.2f), true);
@@ -36,9 +122,10 @@ void AChaseHUD::DrawHUD()
 	else
 	{
 		DrawRect(FLinearColor(1.f, 1.f, 1.f, 0.7f), MidX - 2.f * Size, MidY - 2.f * Size, 4.f * Size, 4.f * Size);
-		if (Hero->HasGrappleTarget() && !Movement->IsGrappling())
+		const USceneComponent* Bar = Hero->GetGrabBar();
+		if (Bar || (Hero->HasGrappleTarget() && !Movement->IsGrappling()))
 		{
-			FVector Mark = Project(Hero->GetGrappleTarget());
+			FVector Mark = Project(Bar ? Bar->GetComponentLocation() : Hero->GetGrappleTarget());
 			// A hook above or beside the view keeps its marker at the screen edge.
 			Mark.X = FMath::Clamp(Mark.X, 80.f * Size, Canvas->ClipX - 80.f * Size);
 			Mark.Y = FMath::Clamp(Mark.Y, 150.f * Size, Canvas->ClipY - 150.f * Size);
@@ -70,5 +157,5 @@ void AChaseHUD::DrawHUD()
 
 	const float KmPerHour = Movement->Velocity.Size() * 0.036f;
 	DrawLabel(FString::Printf(TEXT("%.0f km/h   %s"), KmPerHour, *Hero->GetMoveName()), 40.f * Size, Canvas->ClipY - 80.f * Size, 2.2f * Size, FLinearColor::White, false);
-	DrawLabel(TEXT("WASD run    SHIFT sprint    SPACE jump    RIGHT MOUSE hold + release: stomp launch    E grab a lit hook    R restart"), 40.f * Size, 30.f * Size, 1.6f * Size, FLinearColor(1.f, 1.f, 1.f, 0.85f), false);
+	DrawLabel(TEXT("WASD run    SHIFT sprint    SPACE jump    RIGHT MOUSE hold + release: stomp launch    E grab    R restart"), 40.f * Size, 30.f * Size, 1.6f * Size, FLinearColor(1.f, 1.f, 1.f, 0.85f), false);
 }

@@ -17,6 +17,8 @@ class USpringArmComponent;
 class UStaticMesh;
 struct FInputActionValue;
 
+DECLARE_MULTICAST_DELEGATE(FOnHeroRestart);
+
 UENUM()
 enum class EHeroPose : uint8
 {
@@ -54,7 +56,7 @@ public:
 	void PressLaunch();
 	UFUNCTION(BlueprintCallable, Category = "Chase")
 	void ReleaseLaunch();
-	/** Throws the rope at the lit hook, or lets go if he is already swinging. */
+	/** Grabs the helicopter if it is in reach, else throws the rope at the lit hook, or lets go if he is already swinging. */
 	UFUNCTION(BlueprintCallable, Category = "Chase")
 	void PressGrapple();
 	UFUNCTION(BlueprintCallable, Category = "Chase")
@@ -71,6 +73,21 @@ public:
 	bool IsWaitingToStomp() const { return bWaitingToStomp; }
 	UFUNCTION(BlueprintPure, Category = "Chase")
 	bool HasGrappleTarget() const { return HookTarget.IsValid(); }
+
+	/** Puts him down running at Place, for checkpoints. */
+	void RestartAt(const FTransform& Place);
+	/** Offers a bar that is about to come within Reach of his hand. Null when there is none. Ignored once he hangs, so nobody can prise him off. */
+	void SetGrabBar(USceneComponent* Bar, float Reach);
+	/** Where his raised hand is, near enough for planning. */
+	FVector GetReachPoint() const;
+	/** Moves a point and its speed one step along his flight. */
+	void StepFlight(FVector& Place, FVector& Speed, float Step) const;
+	const USceneComponent* GetGrabBar() const { return bHanging ? nullptr : GrabBar.Get(); }
+	UFUNCTION(BlueprintPure, Category = "Chase")
+	bool IsHanging() const { return bHanging; }
+
+	/** He went back to the very start. */
+	FOnHeroRestart OnRestart;
 
 	FVector GetGrappleTarget() const;
 	const UChaseMovementComponent* GetChaseMovement() const { return ChaseMovement; }
@@ -122,9 +139,16 @@ private:
 	void UpdateCamera(float DeltaSeconds);
 	void UpdatePose(float DeltaSeconds);
 	void UpdateRope();
+	void StartHanging();
+	void UpdateHanging(float DeltaSeconds);
+	void ClearMoves();
 	void UpdateDebris(float DeltaSeconds);
 	/** Seconds until his feet meet walkable ground, or -1 if that is further off than LandReach. */
 	float GetTimeToGround() const;
+	/** Seconds until this jump comes down on something walkable, or -1 if nothing is in sight. */
+	float GetAirTimeLeft() const;
+	/** How fast to play the air run so that he finishes a whole step just as he reaches for the ground. */
+	float GetAirRunRate() const;
 	bool IsSteering() const;
 	float GetDip() const;
 	/** How far the camera is still sinking after a landing, cm. Negative is down. */
@@ -191,6 +215,15 @@ private:
 	TWeakObjectPtr<AChaseHookPoint> HookTarget;
 	TWeakObjectPtr<AChaseHookPoint> LastHook;
 	float HookCooldown = 0.f;
+	TWeakObjectPtr<USceneComponent> GrabBar;
+	FVector GrabFrom = FVector::ZeroVector;		// where he was when he reached for the bar
+	FVector GrabSpeed = FVector::ZeroVector;	// how fast he was flying then, compared with the bar
+	FVector HandOffset = FVector::ZeroVector;	// from his feet to his hand, before the body swings
+	float GrabReach = 0.f;
+	float GrabWish = 0.f;						// seconds an early press of the grab button still counts
+	float GrabAge = 0.f;
+	bool bHanging = false;
+	bool bReaching = false;						// the button is pressed and the bar is on its way
 	float SwingPhase = 0.f;
 	FQuat BodyTilt = FQuat::Identity;
 	float HeadLevel = 1.f;		// 1 keeps his eyes ahead whatever the body does

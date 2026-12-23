@@ -4,7 +4,9 @@
 #include "GameFramework/HUD.h"
 #include "ChaseHUD.generated.h"
 
-/** Grey-room display: crosshair, hook marker, charge bar, speed and the controls. */
+class AChaseRoute;
+
+/** Grey-room display: crosshair, hook marker, charge bar, the chase and the controls. */
 UCLASS()
 class CLAUDEGAME_API AChaseHUD : public AHUD
 {
@@ -14,5 +16,10 @@ public:
 	virtual void DrawHUD() override;
 
 private:
+	void DrawChase(const AChaseRoute& Route, float Size);
+	void DrawHelicopterMark(const AChaseRoute& Route, float Size);
+
+	TWeakObjectPtr<const AChaseRoute> ChaseRoute;
+
 	void DrawLabel(const FString& Text, float X, float Y, float Scale, const FLinearColor& Colour, bool bCentred);
 };

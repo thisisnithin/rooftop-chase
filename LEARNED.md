@@ -14,3 +14,9 @@
 - **Match on action**: cut in the middle of a movement and carry it on in the next shot, so the eye follows the move and not the cut.
 
 - **Ease-out**: a movement that slows down before it stops. Setting to play with: `SoftLandingSpeed` in the move tuning, lower is lighter.
+
+- **Rubber-banding**: the helicopter speeds up when he is close and slows when he is far. Setting: `RubberBand` on ChaseRoute in L_Chase, 0 turns it off.
+- **Input buffering**: a button pressed a moment too early still counts. Used for jump (`JumpBuffer`) and the helicopter grab.
+
+- **Aim assist**: helping the player do what they were clearly trying to do. Here the helicopter crosses the path of his leap. Setting: `MeetShift` on ChaseRoute, 0 turns it off.
+- **Motion vectors**: the game tells the renderer how fast each thing moves, for blur and smoothing. Wrong ones look like shaking.

@@ -27,3 +27,10 @@
 - Hands behind his back is its own slow clip, `A_Hero_HandsBack`, because a plain blend was too fast and would pass through his hips when slowed.
 
 - Running landing: with a direction held, the fall is braked over the last `SoftLandingHeight` (500 cm) to `SoftLandingSpeed` (1400 cm/s), then his knees sink slowly (`DipDown`, `DipUp`). Forward speed is untouched. A planted landing still comes down at full speed.
+
+- **Scope:** the game is the helicopter chase, and grabbing the helicopter is the ending. Water, street chase and fight are cut.
+- Chase level: `Tools/build_chase.py` lays the roofs from one table (`ROOFS`) and writes `L_Chase`. Change the table, not the level.
+- The helicopter can be grabbed any time after the first checkpoint, but only within `GrabReach` (3 m) of his hand. It moves up to `MeetShift` (25 m) to cross the path of his leap, so the helicopter is moved and never the player. Two early chances (`CHANCES` in `build_chase.py`) make it climb and slow; the roofs after them stay straight and wide so a miss still lands.
+- Moving him by script uses `ETeleportType::None`. The teleport flag makes motion blur smear him as if he shook.
+- The street counts as a fall: back to the last checkpoint, the clock keeps running.
+- Air run: his legs speed up on the way down so a whole step finishes as he reaches for the ground (`GetAirRunRate`). `AIR_KNEES` in `make_krrish_moves.py` keeps his knees closer together than the film tracking had them.

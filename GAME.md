@@ -1,6 +1,6 @@
 # Krrish Chase (working title)
 
-**Pitch:** They hurt someone you love and flew off with someone else. Chase them on foot through a real-looking city in the rain, faster than cars and higher than buildings.
+**Pitch:** They took off in a helicopter. Chase it across the rooftops of a real-looking city in the rain, and grab it before it gets away.
 
 **Fantasy:** You are the masked hero. The city is not in your way, it is your road.
 
@@ -12,29 +12,22 @@
 **The verb:** the charged launch. Kneel, stomp, fly, land running. It gets the most polish.
 
 **Core loop**
-- Every few seconds: read the gap, then sprint, jump, launch or swing from a hook through it.
-- Every few minutes: stay close to the target while the chase changes shape.
-- Whole game: catch them, win the fight, bring the person home.
+- Every few seconds: read the gap, then sprint, jump, launch, wall-run or swing through it.
+- Whole run, about 90 seconds: stay close to the helicopter, then leap from the last roof and grab it.
 
 **Win and lose:** a distance meter to the target. Too far for too long and they get away: quick restart from the last checkpoint. The target follows a set route and adjusts its speed so the chase stays close.
 
 ## The sequence
 
-The player plays everything. Cutscenes only set up the next stretch, and each one ends by handing over a button press.
+One chase, start to finish. The player plays all of it apart from the short opening and closing shots.
 
 | # | Part | Who is in control | What happens |
 |---|---|---|---|
-| 1 | Opening | **Cutscene** | They hurt someone of his. The car speeds off |
-| 2 | Street chase | Player | Outrun traffic. Go through the gap between truck and trailer at the junction |
-| 3 | River | Player | Jump across moving boats, faster than the bridge |
-| 4 | Flyover | Player | Jump from the lower road to the road above |
-| 5 | Helipad and kneel | **Cutscene** | They take the lift to the roof and the helicopter takes off. He kneels in the rain, looks up, red angry eyes behind the mask. The shot holds there |
-| 6 | The stomp | **Player presses the button** | He stomps, the rain is blown outwards, he launches. Nothing happens until the press |
-| 7 | Rooftop chase | Player | Launch, wall-run and swing from crane hooks between buildings after the helicopter |
-| 8 | Edge of the island | **Cutscene, the shortest** | The helicopter heads out over the water. He reaches the edge |
-| 9 | Dive and swim | Player | Press to dive. Follow a set underwater path through boosters. Hit each one in time to keep the speed up |
-| 10 | The fight | Player | Fight the group of five |
-| 11 | Ending | Short closing shot | He saves the person |
+| 1 | Helipad and kneel | **Cutscene** | The helicopter takes off. He kneels in the rain, looks up, red angry eyes behind the mask. The shot holds there |
+| 2 | The stomp | **Player presses the button** | He stomps, the rain is blown outwards, he launches. Nothing happens until the press |
+| 3 | Rooftop chase | Player | Jump, wall-run, climb, swing and launch from roof to roof after the helicopter |
+| 4 | The last leap | Player | A full stomp launch off the last roof, then grab the skid |
+| 5 | Ending | Short closing shot | It carries him away over the city |
 
 **Cutscene rules:** kept short, skippable after the first viewing, and no cut or loading when control comes back.
 
@@ -48,11 +41,10 @@ The player plays everything. Cutscenes only set up the next stretch, and each on
 Windows PC, keyboard and mouse plus controller. Target 60 fps at the PC's own resolution, measured, not assumed.
 
 ## Order of work
-1. Grey room: sprint, jump, launch, grapple. Plain boxes, no art.
-2. Small loop: a few grey rooftops, a box as the helicopter, the distance meter, restart.
-3. First finished piece: parts 5 to 7 on a few real city blocks in the rain.
-4. Street chase, river and flyover.
-5. Swim, fight, opening and ending.
+1. Grey room: sprint, jump, launch, grapple. Plain boxes, no art. Done.
+2. The whole chase in grey boxes: helicopter, distance meter, checkpoints, the grab. Play it until it is fun.
+3. First finished stretch: a few real city blocks in the rain.
+4. The rest of the route, his coat and mask, sound, opening and closing shots.
 
 ## Not doing
-Free-roam open world, missions, multiplayer, driving, shooting, upgrades, voice acting. Private project: not published or sold.
+Street chase, river, swimming, fighting. Free-roam open world, missions, multiplayer, driving, shooting, upgrades, voice acting. Private project: not published or sold.
