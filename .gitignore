@@ -7,3 +7,6 @@ DerivedDataCache/
 *.sln
 *.slnx
 *.blend1
+Plugins/Marketplace/
+Content/CaptureManager/
+ArtSource/Animation/FilmStudy/

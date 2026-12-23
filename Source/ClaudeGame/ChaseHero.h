@@ -1,0 +1,214 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "ChaseHero.generated.h"
+
+class AChaseHookPoint;
+class UAnimSequence;
+class UCameraComponent;
+class UChaseMovementComponent;
+class UChaseMoveTuning;
+class UInputAction;
+class UInputMappingContext;
+class UInstancedStaticMeshComponent;
+class UMaterialInterface;
+class USpringArmComponent;
+class UStaticMesh;
+struct FInputActionValue;
+
+UENUM()
+enum class EHeroPose : uint8
+{
+	Default,
+	Kneel,
+	Crouch,
+	Sprint,
+	Air,
+	Land,
+	Swing,
+	Stand,
+	HandsBack,
+	Rest
+};
+
+/** The masked hero: turns input into moves, and moves into camera, poses and debris. */
+UCLASS()
+class CLAUDEGAME_API AChaseHero : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	explicit AChaseHero(const FObjectInitializer& ObjectInitializer);
+
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+	virtual void Landed(const FHitResult& Hit) override;
+
+	// Buttons. Also called by the automatic play test.
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void PressJump();
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void ReleaseJump();
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void PressLaunch();
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void ReleaseLaunch();
+	/** Throws the rope at the lit hook, or lets go if he is already swinging. */
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void PressGrapple();
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void PressSprint();
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void ReleaseSprint();
+	UFUNCTION(BlueprintCallable, Category = "Chase")
+	void Restart();
+
+	/** Name of the current move, for the HUD and the play test. */
+	UFUNCTION(BlueprintPure, Category = "Chase")
+	FString GetMoveName() const;
+	UFUNCTION(BlueprintPure, Category = "Chase")
+	bool IsWaitingToStomp() const { return bWaitingToStomp; }
+	UFUNCTION(BlueprintPure, Category = "Chase")
+	bool HasGrappleTarget() const { return HookTarget.IsValid(); }
+
+	FVector GetGrappleTarget() const;
+	const UChaseMovementComponent* GetChaseMovement() const { return ChaseMovement; }
+
+protected:
+	virtual void BeginPlay() override;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Chase")
+	TObjectPtr<UChaseMoveTuning> Tuning;
+	/** Start kneeling, holding still until the player presses the stomp button. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Chase")
+	bool bStartKneeling = true;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> KneelPose;
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> CrouchPose;
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> SprintPose;
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> AirPose;
+	/** The low, wide landing when no direction is held, from a light hop to a big fall. */
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TArray<TObjectPtr<UAnimSequence>> LandPoses;
+	/** The proud stance when he is standing still. */
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> StandPose;
+	/** His hands travelling slowly from the stance to behind his back. */
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> HandsBackPose;
+	/** Hands behind his back, once he has stood still for a while. */
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> RestPose;
+	/** Hanging from the rope. Time runs from legs trailing behind to legs kicked forward. */
+	UPROPERTY(EditDefaultsOnly, Category = "Chase|Poses")
+	TObjectPtr<UAnimSequence> SwingPose;
+	/** Soft see-through material for the dust at his feet. */
+	UPROPERTY(EditDefaultsOnly, Category = "Chase")
+	TObjectPtr<UMaterialInterface> DustMaterial;
+
+private:
+	void Move(const FInputActionValue& Value);
+	void LookMouse(const FInputActionValue& Value);
+	void LookStick(const FInputActionValue& Value);
+	void HandleStomp(float Charge);
+	FVector GetLaunchDirection() const;
+	void FindHookTarget();
+	void SetHookTarget(AChaseHookPoint* NewTarget);
+	void UpdateCamera(float DeltaSeconds);
+	void UpdatePose(float DeltaSeconds);
+	void UpdateRope();
+	void UpdateDebris(float DeltaSeconds);
+	/** Seconds until his feet meet walkable ground, or -1 if that is further off than LandReach. */
+	float GetTimeToGround() const;
+	bool IsSteering() const;
+	float GetDip() const;
+	/** How far the camera is still sinking after a landing, cm. Negative is down. */
+	float GetCameraSink() const;
+	void BurstDust(int32 Count, float Power, const FVector& Drift);
+	void UpdateDust(float DeltaSeconds);
+	void PlayPose(EHeroPose NewPose, float Rate);
+	float GetAirRunStart(const UAnimSequence* Sequence) const;
+	void BuildInput();
+
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<USpringArmComponent> CameraArm;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UCameraComponent> Camera;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UStaticMeshComponent> Rope;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UInstancedStaticMeshComponent> Debris;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UInstancedStaticMeshComponent> Dust;
+	UPROPERTY(Transient)
+	TObjectPtr<UChaseMovementComponent> ChaseMovement;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> InputMap;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> MoveAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> LookMouseAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> LookStickAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> JumpAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> LaunchAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> GrappleAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> SprintAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> RestartAction;
+
+	struct FChunk
+	{
+		FVector Location;
+		FVector Velocity;
+		float Size;
+	};
+	TArray<FChunk> Chunks;
+	float ChunkLife = 0.f;
+
+	struct FPuff
+	{
+		FVector Location;
+		FVector Velocity;
+		float Size;			// cm across at birth
+		float Age;
+		float Life;
+		float Seed;
+	};
+	TArray<FPuff> Puffs;
+
+	FTransform StartTransform;
+	TWeakObjectPtr<AChaseHookPoint> HookTarget;
+	TWeakObjectPtr<AChaseHookPoint> LastHook;
+	float HookCooldown = 0.f;
+	float SwingPhase = 0.f;
+	FQuat BodyTilt = FQuat::Identity;
+	float HeadLevel = 1.f;		// 1 keeps his eyes ahead whatever the body does
+	EHeroPose Pose = EHeroPose::Default;
+	float Trauma = 0.f;
+	float LandLeft = 0.f;		// seconds of the low landing still to play
+	float LandStart = 0.f;		// where in the landing clip to begin
+	float RunStart = 0.f;		// where in the run clip to begin, so a foot meets the ground as he does
+	int32 LandDepth = 0;		// which of LandPoses
+	float DipDepth = 0.f;		// cm his hips sink when he lands running
+	float DipAge = 0.f;
+	float SinkFall = 0.f;		// cm/s he was falling when he last landed
+	float SinkAge = 0.f;
+	float StillTime = 0.f;		// seconds he has been standing
+	float FallSpeed = 0.f;		// fastest cm/s downwards of the current fall
+	float ImpactSpeed = 0.f;	// cm/s downwards right now; lower than FallSpeed when he eases into a run
+	float JumpRise = 0.f;		// fastest upward speed of the current jump, cm/s
+	float StompLag = 0.f;
+	bool bWaitingToStomp = false;
+	bool bSetStartView = false;
+};

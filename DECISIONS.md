@@ -1,0 +1,29 @@
+# Decisions
+
+| Date | Decision | Reason | What would change it |
+|---|---|---|---|
+| 2026-12-23 | Build the launch and rooftop chase first, not the opening | It is the heart of the game. If it is not fun, nothing else matters | It proves fun early |
+| 2026-12-23 | Hero has an original face with a mask and coat | A real person's face is not recreated | Nothing |
+| 2026-12-23 | Helicopter follows a set route and adjusts its speed | A chase that is always close is exciting. Free flight is unpredictable | Playing it feels fake |
+| 2026-12-23 | The player plays everything except the opening, the helipad scene, the short scene before the dive and the closing shot. The stomp and the dive are button presses | The person wants to play it, not watch it | They ask for another scene |
+| 2026-12-23 | Build our own city: script-made buildings in Blender, free scanned facades, roads and skies from ambientCG and Poly Haven, placed by Unreal PCG. Not Epic's City Sample | City Sample is reported at about 96 GB to download and over 200 GB on disk; the PC has 173 GB free. Building our own also lets the gaps fit the jumps | Our buildings do not look real enough close up |
+
+## Controls and hooks
+
+- Shift sprint, Space jump (also off walls and off the rope), right mouse stomp launch, E hook, R restart. Left mouse is kept free for the fight.
+- Hooks are placed by hand in the level (ChaseHookPoint). Buildings can never be hooked.
+- The same wall cannot be used twice in one jump.
+- The swing pose is made by Tools/make_swing_pose.py.
+- The run, air-run and standing clips are made by Tools/make_krrish_moves.py. The ground run is rotoscoped: side-view joint angles read off each frame of the side-on street shot (0.61 s a stride), with sideways swing and body twist from tracking the street and horse shots (Tools/read_run_track.py). The air run is one stride of his leap in the horse race, tracked with Unreal's markerless capture (Tools/read_leap_track.py) and played at 1.6 s. The tracking data stays out of Git. It is for this personal project only: remake it before publishing anything.
+- Every clip we make by script must move the ik_foot and ik_hand bones with the real ones. ABP_Unarmed pulls the legs to them.
+- After setting a new property on BP_Hero from a script, compile the blueprint, or the hero in play does not get it.
+- His head is held level in code (ChaseHeroMesh), after the animation, so tipping his body in a jump never tips his eyes. On a rope or straight up a wall he looks where his body goes.
+- The wide landing clips (A_Hero_Land1 to 3) are made by Tools/make_krrish_moves.py, read off his film landing. The harder he falls, the deeper the clip. Any direction, jump or charge cancels them.
+- The running landing has no clip. ChaseHeroMesh sinks his hips and bends his knees over the normal run, so it fits any fall. A foot starts reaching 0.12 s before the ground.
+- Landing fast with no direction held slides him to a stop in 0.4 s, and that slide never carries him off a ledge.
+- Landing and stomp dust: Tools/make_dust.py makes the material, ChaseHero::BurstDust throws the puffs. Rain will need splashes instead.
+
+- Landing camera: it rides on down a little and eases back over about a second (`CameraSettle` in ChaseHero.cpp, lower is softer). Only a planted landing shakes the view; a running one never does.
+- Hands behind his back is its own slow clip, `A_Hero_HandsBack`, because a plain blend was too fast and would pass through his hips when slowed.
+
+- Running landing: with a direction held, the fall is braked over the last `SoftLandingHeight` (500 cm) to `SoftLandingSpeed` (1400 cm/s), then his knees sink slowly (`DipDown`, `DipUp`). Forward speed is untouched. A planted landing still comes down at full speed.
