@@ -5,8 +5,10 @@
 #include "ChaseHelicopter.generated.h"
 
 class UMaterialInterface;
+class UPointLightComponent;
+class USpotLightComponent;
 
-/** Stand-in helicopter made of plain shapes. The route tells it where to be; it banks, tips its nose and spins its rotors by itself. */
+/** The helicopter. Without a HullMesh it shows a stand-in made of plain shapes. A searchlight follows the player. The route tells it where to be; it banks, tips its nose and spins its rotors by itself. */
 UCLASS()
 class CLAUDEGAME_API AChaseHelicopter : public AActor
 {
@@ -29,6 +31,12 @@ protected:
 	TObjectPtr<UMaterialInterface> BodyMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
 	TObjectPtr<UMaterialInterface> DarkMaterial;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
+	TObjectPtr<UStaticMesh> HullMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
+	TObjectPtr<UStaticMesh> RotorMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
+	TObjectPtr<UStaticMesh> TailRotorMesh;
 
 private:
 	UStaticMeshComponent* AddPart(const TCHAR* Name, UStaticMesh* Mesh, USceneComponent* Parent, const FVector& Place, const FRotator& Turn, const FVector& Metres);
@@ -47,6 +55,17 @@ private:
 	TArray<TObjectPtr<UStaticMeshComponent>> BodyParts;
 	UPROPERTY(VisibleAnywhere, Category = "Chase")
 	TArray<TObjectPtr<UStaticMeshComponent>> DarkParts;
+
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UStaticMeshComponent> Model;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UStaticMeshComponent> RotorModel;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UStaticMeshComponent> TailRotorModel;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<USpotLightComponent> Beam;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UPointLightComponent> Tail;
 
 	FRotator Lean = FRotator::ZeroRotator;
 	float Sway = 0.f;			// degrees of roll from his weight

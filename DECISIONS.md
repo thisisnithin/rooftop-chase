@@ -34,3 +34,15 @@
 - Moving him by script uses `ETeleportType::None`. The teleport flag makes motion blur smear him as if he shook.
 - The street counts as a fall: back to the last checkpoint, the clock keeps running.
 - Air run: his legs speed up on the way down so a whole step finishes as he reaches for the ground (`GetAirRunRate`). `AIR_KNEES` in `make_krrish_moves.py` keeps his knees closer together than the film tracking had them.
+
+## Singapore at night, in the rain
+
+- The roofs and jumps come first. Where a real road runs under a chase building, the building stands on columns (a void deck). It is never moved.
+- The splash water is a real fluid simulation, made ahead of time in Blender and played back in the game. The water he throws is the water that was on the roof: never add more. The sheet of water on the roof gives the simulation its amount.
+- Every light in the city belongs to a lamp, window, sign, vehicle or lightning. No free-floating fill lights.
+- The low cloud is our own pass (`M_LowCloud`). Unreal's volumetric cloud cost 9 ms and went blocky in lightning.
+- Office rooms are real only on the buildings next to the chase. Windows further off are painted light.
+- People further than 160 m away are hidden and stop moving. The crowd had cost 2.6 ms.
+- Wind comes in sudden gusts (`ChaseWeather`). Rain, leaves and umbrellas all read the same gust.
+- Measure speed with the editor's own view paused (it took about half of the graphics card), or every number is wrong.
+- After any change to the city, replay the chase with the test players. The times must not change.

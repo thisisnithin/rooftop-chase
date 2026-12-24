@@ -37,3 +37,9 @@ Write it as a rule, not as a story.
 - **Hips and torso stay steady in the run.** No waddle from behind: only a small hip turn, spine centred over the hips. He leans forward about 20 degrees, between the street chase and the horse race.
 - **He never rolls.** Landing with a direction held, one foot reaches down, the knee gives, and he runs straight on at full speed. Landing with none held, he drops into his low, wide pose with palms flat.
 - **No landing plants.** He eases in like suspension: hips sink first, then chest, shoulders, arms and hands follow as one chain, and he rises without a frozen hold.
+- **The city is Singapore,** the business district seen in the film: pale concrete towers with grids of small windows, dark glass blocks, red-roofed shophouses below. Never an American-looking city.
+- **It is night, in heavy rain.** The film's chase is in daylight; this one turns the mood around completely.
+- **Insanely realistic:** real reflections, rain that bounces, and everything reacts to him, later his clothes and the wind too.
+- **Light comes only from real sources:** rooms, street lamps, signs, cars, the helicopter, lightning, the moon behind the clouds. Rays do the work. Never a glow with nothing causing it, and never light painted on.
+- **Buildings are made of real pieces:** floor, frame, glass, and a room you can see into, with the glass reflecting the lights around it. Get one building right, then spread its pieces.
+- **Splashes come from the force of his feet:** each step pushes the water out and away from where it lands. Never a stock splash.

@@ -1,6 +1,11 @@
 #include "ChaseHelicopter.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -17,6 +22,8 @@ namespace
 	constexpr float TurnEase = 2.5f;					// 1/s
 	constexpr float MainRotorSpin = 1300.f;				// degrees per second
 	constexpr float TailRotorSpin = 1900.f;
+	constexpr float BeamLead = 450.f;					// how far ahead of him it points, cm
+	constexpr float BeamEase = 3.5f;					// how quickly the searchlight finds him, 1/s
 }
 
 AChaseHelicopter::AChaseHelicopter()
@@ -41,6 +48,33 @@ AChaseHelicopter::AChaseHelicopter()
 	GrabBarLeft = CreateDefaultSubobject<USceneComponent>(TEXT("GrabBarLeft"));
 	GrabBarLeft->SetupAttachment(Hull);
 	GrabBarLeft->SetRelativeLocation(FVector(0.f, -130.f, -210.f));
+
+	Model = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Model"));
+	Model->SetupAttachment(Hull);
+	Model->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RotorModel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("RotorModel"));
+	RotorModel->SetupAttachment(MainRotor);
+	RotorModel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TailRotorModel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TailRotorModel"));
+	TailRotorModel->SetupAttachment(TailRotor);
+	TailRotorModel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Beam = CreateDefaultSubobject<USpotLightComponent>(TEXT("Beam"));
+	Beam->SetupAttachment(Hull);
+	Beam->SetRelativeLocation(FVector(120.f, 0.f, -150.f));
+	Beam->SetUsingAbsoluteRotation(true);
+	Beam->SetIntensityUnits(ELightUnits::Candelas);
+	Beam->SetIntensity(9000.f);
+	Beam->SetLightColor(FLinearColor(0.82f, 0.92f, 1.f));
+	Beam->SetInnerConeAngle(3.f);
+	Beam->SetOuterConeAngle(7.f);
+	Beam->SetAttenuationRadius(26000.f);
+	Beam->SetVolumetricScatteringIntensity(0.5f);
+	Tail = CreateDefaultSubobject<UPointLightComponent>(TEXT("TailLight"));
+	Tail->SetupAttachment(Hull);
+	Tail->SetRelativeLocation(FVector(-900.f, 0.f, 220.f));
+	Tail->SetIntensityUnits(ELightUnits::Candelas);
+	Tail->SetLightColor(FLinearColor(1.f, 0.05f, 0.03f));
+	Tail->SetAttenuationRadius(1500.f);
 
 	const FRotator Flat(90.f, 0.f, 0.f);		// lays a cylinder along the body
 	BodyParts.Add(AddPart(TEXT("Cabin"), Sphere.Object, Hull, FVector::ZeroVector, FRotator::ZeroRotator, FVector(6.2f, 2.4f, 2.7f)));
@@ -75,13 +109,18 @@ UStaticMeshComponent* AChaseHelicopter::AddPart(const TCHAR* Name, UStaticMesh* 
 void AChaseHelicopter::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
+	Model->SetStaticMesh(HullMesh);
+	RotorModel->SetStaticMesh(RotorMesh);
+	TailRotorModel->SetStaticMesh(TailRotorMesh);
 	for (UStaticMeshComponent* Part : BodyParts)
 	{
 		Part->SetMaterial(0, BodyMaterial);
+		Part->SetVisibility(!HullMesh);
 	}
 	for (UStaticMeshComponent* Part : DarkParts)
 	{
 		Part->SetMaterial(0, DarkMaterial);
+		Part->SetVisibility(!HullMesh);
 	}
 }
 
@@ -117,4 +156,13 @@ void AChaseHelicopter::Fly(const FVector& Location, const FVector& Velocity, con
 	Hull->SetRelativeRotation(Lean + FRotator(0.f, 0.f, Sway));
 	MainRotor->AddLocalRotation(FRotator(0.f, MainRotorSpin * DeltaSeconds, 0.f));
 	TailRotor->AddLocalRotation(FRotator(TailRotorSpin * DeltaSeconds, 0.f, 0.f));
+
+	if (const APawn* Him = GetWorld()->GetFirstPlayerController() ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr)
+	{
+		// Aimed at the roof just ahead of him, so it lights him from the front without shining straight into the camera.
+		const FVector InFront = (Beam->GetComponentLocation() - Him->GetActorLocation()).GetSafeNormal2D() * BeamLead;
+		const FQuat Aim = (Him->GetActorLocation() + InFront - FVector(0.f, 0.f, 90.f) - Beam->GetComponentLocation()).ToOrientationQuat();
+		Beam->SetWorldRotation(FQuat::Slerp(Beam->GetComponentQuat(), Aim, bSnap ? 1.f : 1.f - FMath::Exp(-BeamEase * DeltaSeconds)));
+	}
+	Tail->SetIntensity(FMath::Fmod(GetWorld()->GetTimeSeconds(), 1.f) < 0.12f ? 400.f : 0.f);
 }

@@ -20,3 +20,7 @@
 
 - **Aim assist**: helping the player do what they were clearly trying to do. Here the helicopter crosses the path of his leap. Setting: `MeetShift` on ChaseRoute, 0 turns it off.
 - **Motion vectors**: the game tells the renderer how fast each thing moves, for blur and smoothing. Wrong ones look like shaking.
+
+- **Void deck**: the open ground floor under a Singapore block, standing on columns. It lets our invented roofs stand over real roads.
+- **Ray marching**: walking along the line of sight in small steps and adding up what is there. It draws the low storm cloud. Setting: `Thick` in Tools/make_city_materials.py (`M_LowCloud`), higher swallows more of the towers.
+- **Fluid simulation, baked**: software works out how the water moves, once, and the game plays the result back. Setting: `SplashFull` at the top of ChaseWeather.cpp, the size of a hard footstep's splash.

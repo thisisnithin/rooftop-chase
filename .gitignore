@@ -10,3 +10,4 @@ DerivedDataCache/
 Plugins/Marketplace/
 Content/CaptureManager/
 ArtSource/Animation/FilmStudy/
+__pycache__/

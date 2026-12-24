@@ -155,6 +155,14 @@ private:
 	float GetCameraSink() const;
 	void BurstDust(int32 Count, float Power, const FVector& Drift);
 	void UpdateDust(float DeltaSeconds);
+	/** In the rain, each foot that comes down throws up water and starts a ripple. */
+	void UpdateFootsteps();
+	/** Water driven out from under one sole that comes down moving along Way. Force 1 is a hard running step; damp roof gives less. */
+	void Splash(const FVector& Sole, float Force, const FVector& Way);
+	/** All the water around him goes at once: a ring of spray and mist driven outwards, and some of it pulled up behind him. */
+	void BlastWater(const FVector& Sole, float Power);
+	/** Water that came up with him streams off his legs. */
+	void ShedWater(float DeltaSeconds);
 	void PlayPose(EHeroPose NewPose, float Rate);
 	float GetAirRunStart(const UAnimSequence* Sequence) const;
 	void BuildInput();
@@ -208,8 +216,15 @@ private:
 		float Age;
 		float Life;
 		float Seed;
+		float Floor = -UE_BIG_NUMBER;	// drops end here
+		int32 Kind = 0;					// 0 a soft cloud, 1 a drop drawn out along its flight
 	};
 	TArray<FPuff> Puffs;
+	float ShedLeft = 0.f;		// s of water still coming off him
+	float ShedPower = 0.f;
+	float ShedOwed = 0.f;		// part of a drop left over from the last frame
+	TWeakObjectPtr<class AChaseWeather> Weather;	// only on a level with rain
+	bool bFootDown[2] = {true, true};
 
 	FTransform StartTransform;
 	TWeakObjectPtr<AChaseHookPoint> HookTarget;

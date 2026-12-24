@@ -7,6 +7,7 @@
 #include "ChaseHookPoint.h"
 #include "ChaseMovementComponent.h"
 #include "ChaseMoveTuning.h"
+#include "ChaseWeather.h"
 #include "ClaudeGame.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -64,6 +65,17 @@ namespace
 	constexpr float DipDown = 0.17f;			// seconds to sink, then to come back up
 	constexpr float DipUp = 0.5f;
 	constexpr float DustDrag = 5.f;
+	constexpr float WaterDrag = 1.2f;			// drops keep their speed and fall back down
+	constexpr float WaterFall = 980.f;			// cm/s2, real gravity
+	constexpr float DropShutter = 0.011f;		// s of flight each drop is drawn over
+	constexpr float BlastSpeed = 5200.f;		// cm/s of the mist torn off the wave at a full charge; the air slows it at once
+	constexpr int32 BlastClouds = 110;
+	constexpr float LandBlast = 0.45f;			// share of a full stomp for the hardest planted landing
+	constexpr float ShedSeconds = 1.1f;		// how long water streams off him after a stomp
+	constexpr float ShedRate = 2200.f;			// drops per second at a full charge
+	constexpr float StepSpeed = 250.f;			// cm/s; slower steps throw up no water
+	constexpr float StepHeight = 17.f;			// cm from the floor to the foot bone when that foot is down
+	const FName FootBones[] = { TEXT("foot_l"), TEXT("foot_r") };
 	constexpr float StickTurnRate = 170.f;		// degrees per second
 	constexpr int32 ChunkCount = 60;
 	constexpr float ChunkSeconds = 1.1f;
@@ -143,7 +155,7 @@ AChaseHero::AChaseHero(const FObjectInitializer& ObjectInitializer)
 	Dust->SetUsingAbsoluteScale(true);
 	Dust->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Dust->SetCastShadow(false);
-	Dust->SetNumCustomDataFloats(2);			// how solid, and which cloud shape
+	Dust->SetNumCustomDataFloats(3);			// how solid, which cloud shape, and 1 for a drop
 	Dust->SetStaticMesh(Plane.Object);
 }
 
@@ -159,7 +171,17 @@ void AChaseHero::BeginPlay()
 	ChaseMovement->ApplyTuning(Tuning);
 	ChaseMovement->OnStompLaunch.AddUObject(this, &AChaseHero::HandleStomp);
 	Camera->SetFieldOfView(Tuning->FieldOfView);
-	if (DustMaterial)
+	const TActorIterator<AChaseWeather> Storm(GetWorld());
+	Weather = Storm ? *Storm : nullptr;
+	if (Weather.IsValid() && Weather->GetSprayMaterial())
+	{
+		Dust->SetMaterial(0, Weather->GetSprayMaterial());
+		if (Weather->ChunkMesh)
+		{
+			Debris->SetStaticMesh(Weather->ChunkMesh);
+		}
+	}
+	else if (DustMaterial)
 	{
 		Dust->SetMaterial(0, DustMaterial);
 	}
@@ -542,12 +564,21 @@ void AChaseHero::HandleStomp(float Charge)
 		FChunk Chunk;
 		Chunk.Location = Feet + Out * 60.f;
 		Chunk.Velocity = Out * FMath::FRandRange(900.f, 2600.f) * (0.4f + Charge) + FVector(0.f, 0.f, FMath::FRandRange(900.f, 3000.f) * (0.4f + Charge));
-		Chunk.Size = FMath::FRandRange(0.07f, 0.35f);
+		Chunk.Size = FMath::Lerp(0.02f, 0.16f, FMath::Cube(FMath::FRand()));		// mostly grit
 		Chunks.Add(Chunk);
 		Debris->AddInstance(FTransform(FRotator::ZeroRotator, Chunk.Location, FVector(Chunk.Size)), true);
 	}
 	ChunkLife = ChunkSeconds;
-	BurstDust(18 + FMath::RoundToInt32(14.f * Charge), 1.f + Charge, FVector::ZeroVector);
+	if (Weather.IsValid())
+	{
+		BlastWater(Feet, 0.4f + 0.6f * Charge);
+		ShedLeft = ShedSeconds;
+		ShedPower = 0.4f + 0.6f * Charge;
+	}
+	else
+	{
+		BurstDust(18 + FMath::RoundToInt32(14.f * Charge), 1.f + Charge, FVector::ZeroVector);
+	}
 }
 
 void AChaseHero::Landed(const FHitResult& Hit)
@@ -579,7 +610,14 @@ void AChaseHero::Landed(const FHitResult& Hit)
 			LandStart = LandTouch;
 		}
 		LandLeft = LandPoses[LandDepth]->GetPlayLength() - LandTouch - LandClipTail;
-		BurstDust(5 + FMath::RoundToInt32(27.f * Hard), 0.6f + 0.8f * Hard, ChaseMovement->Velocity * 0.12f);
+		if (Weather.IsValid())
+		{
+			BlastWater(GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), LandBlast * (0.35f + 0.65f * Hard));
+		}
+		else
+		{
+			BurstDust(5 + FMath::RoundToInt32(27.f * Hard), 0.6f + 0.8f * Hard, ChaseMovement->Velocity * 0.12f);
+		}
 	}
 }
 
@@ -714,6 +752,8 @@ void AChaseHero::Tick(float DeltaSeconds)
 	}
 	UpdateRope();
 	UpdateDebris(DeltaSeconds);
+	UpdateFootsteps();
+	ShedWater(DeltaSeconds);
 	UpdateDust(DeltaSeconds);
 }
 
@@ -986,6 +1026,11 @@ void AChaseHero::UpdateDebris(float DeltaSeconds)
 void AChaseHero::BurstDust(int32 Count, float Power, const FVector& Drift)
 {
 	const FVector Feet = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	if (Weather.IsValid())
+	{
+		Splash(Feet, 1.f + 1.5f * Power, Drift);		// one for both feet: they stand in the same water
+		return;
+	}
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		const float Angle = UE_TWO_PI * (Index + FMath::FRand() * 0.8f) / Count;
@@ -1001,6 +1046,88 @@ void AChaseHero::BurstDust(int32 Count, float Power, const FVector& Drift)
 	}
 }
 
+void AChaseHero::UpdateFootsteps()
+{
+	if (!Weather.IsValid() || !ChaseMovement->IsMovingOnGround())
+	{
+		return;
+	}
+	const float Floor = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Motion = FVector(ChaseMovement->Velocity.X, ChaseMovement->Velocity.Y, 0.f);
+	const float Speed = Motion.Size();
+	for (int32 Foot = 0; Foot < UE_ARRAY_COUNT(FootBones); ++Foot)
+	{
+		const FVector Place = GetMesh()->GetSocketLocation(FootBones[Foot]);
+		const bool bDown = Place.Z - Floor < StepHeight;
+		if (bDown != bFootDown[Foot] && Speed > StepSpeed)
+		{
+			const float Force = FMath::Clamp(Speed / Tuning->CameraFastSpeed, 0.2f, 1.f);
+			const FVector Sole(Place.X, Place.Y, Floor);
+			// The simulated splash covers the whole step, from the sole landing to the toes pushing off.
+			if (bDown)
+			{
+				Splash(Sole, Force, Motion);
+			}
+			else
+			{
+				Weather->Disturb(Sole, Force * 0.45f);
+			}
+		}
+		bFootDown[Foot] = bDown;
+	}
+}
+
+void AChaseHero::Splash(const FVector& Sole, float Force, const FVector& Way)
+{
+	Weather->Splash(Sole, Way, Force);
+}
+
+void AChaseHero::BlastWater(const FVector& Sole, float Power)
+{
+	Weather->Blast(Sole, Power);
+	const float Front = BlastSpeed * Power;
+	// Water beaten so fine that it rolls along the roof behind the wave, as dust rolls out from under a falling building.
+	const int32 Clouds = FMath::RoundToInt32(BlastClouds * Power);
+	for (int32 Index = 0; Index < Clouds; ++Index)
+	{
+		const float Angle = UE_TWO_PI * (Index + FMath::FRand()) / Clouds;
+		const FVector Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+		FPuff Mist;
+		Mist.Location = Sole + Out * FMath::FRandRange(30.f, 80.f) + FVector(0.f, 0.f, 12.f);
+		Mist.Velocity = Out * Front * FMath::FRandRange(1.2f, 2.9f) + FVector(0.f, 0.f, FMath::FRandRange(100.f, 1000.f) * Power);	// air stops mist within a few metres
+		Mist.Size = FMath::FRandRange(140.f, 360.f) * (0.4f + 0.6f * Power);
+		Mist.Age = 0.f;
+		Mist.Life = FMath::FRandRange(0.9f, 2.2f);
+		Mist.Seed = FMath::FRand();
+		Puffs.Add(Mist);
+	}
+}
+
+void AChaseHero::ShedWater(float DeltaSeconds)
+{
+	if (ShedLeft <= 0.f || !Weather.IsValid())
+	{
+		return;
+	}
+	const float Share = ShedLeft / ShedSeconds;
+	ShedLeft -= DeltaSeconds;
+	ShedOwed += ShedRate * ShedPower * Share * DeltaSeconds;
+	const FVector Speed = ChaseMovement->Velocity;
+	for (; ShedOwed >= 1.f; ShedOwed -= 1.f)
+	{
+		const FVector Foot = GetMesh()->GetSocketLocation(FootBones[FMath::RandRange(0, 1)]);
+		FPuff Drop;
+		Drop.Kind = FMath::FRand() < 0.08f ? 0 : 1;
+		Drop.Location = Foot - Speed * DeltaSeconds * FMath::FRand() + FMath::VRand() * 14.f;
+		Drop.Velocity = Speed * FMath::FRandRange(0.35f, 0.92f) + FMath::VRand() * 130.f;
+		Drop.Size = Drop.Kind ? FMath::Lerp(0.5f, 1.9f, FMath::Pow(FMath::FRand(), 2.f)) : FMath::FRandRange(50.f, 130.f);
+		Drop.Age = 0.f;
+		Drop.Life = Drop.Kind ? 1.6f : 0.9f;
+		Drop.Seed = FMath::FRand();
+		Puffs.Add(Drop);
+	}
+}
+
 void AChaseHero::UpdateDust(float DeltaSeconds)
 {
 	if (Puffs.IsEmpty() && Dust->GetInstanceCount() == 0)
@@ -1010,7 +1137,7 @@ void AChaseHero::UpdateDust(float DeltaSeconds)
 	Puffs.RemoveAll([DeltaSeconds](FPuff& Puff)
 	{
 		Puff.Age += DeltaSeconds;
-		return Puff.Age >= Puff.Life;
+		return Puff.Age >= Puff.Life || (Puff.Kind == 1 && Puff.Velocity.Z < 0.f && Puff.Location.Z < Puff.Floor);
 	});
 	while (Dust->GetInstanceCount() > Puffs.Num())
 	{
@@ -1022,13 +1149,20 @@ void AChaseHero::UpdateDust(float DeltaSeconds)
 	for (int32 Index = 0; Index < Puffs.Num(); ++Index)
 	{
 		FPuff& Puff = Puffs[Index];
-		Puff.Velocity *= FMath::Exp(-DustDrag * DeltaSeconds);
+		Puff.Velocity *= FMath::Exp(-(Puff.Kind ? WaterDrag : DustDrag) * DeltaSeconds);
+		Puff.Velocity.Z -= Puff.Kind ? WaterFall * DeltaSeconds : 0.f;
 		Puff.Location += Puff.Velocity * DeltaSeconds;
 		const float Through = Puff.Age / Puff.Life;
 		const float Size = Puff.Size * (1.f + 2.2f * FMath::Sqrt(Through));
 		// The plane faces up its own Z, so point that at the camera and spin each puff a little differently.
 		const FQuat Face = FRotationMatrix::MakeFromZX(Eye - Puff.Location, FVector::UpVector).ToQuat() * FQuat(FVector::ZAxisVector, Puff.Seed * UE_TWO_PI + Through * 0.5f);
-		const FTransform Place(Face, Puff.Location + FVector(0.f, 0.f, Size * 0.25f), FVector(Size / 100.f));
+		FTransform Place(Face, Puff.Location + FVector(0.f, 0.f, Size * 0.25f), FVector(Size / 100.f));
+		if (Puff.Kind == 1)
+		{
+			// Drawn out along its flight, as an eye or a camera sees a fast drop.
+			const float Long = FMath::Clamp(Puff.Velocity.Size() * DropShutter, Puff.Size, 60.f);
+			Place = FTransform(FRotationMatrix::MakeFromXZ(Puff.Velocity, Eye - Puff.Location).ToQuat(), Puff.Location, FVector(Long, Puff.Size, 1.f) / 100.f);
+		}
 		if (Index >= Dust->GetInstanceCount())
 		{
 			Dust->AddInstance(Place, true);
@@ -1037,7 +1171,8 @@ void AChaseHero::UpdateDust(float DeltaSeconds)
 		{
 			Dust->UpdateInstanceTransform(Index, Place, true, false, true);
 		}
-		Dust->SetCustomDataValue(Index, 0, (1.f - Through) * FMath::Min(1.f, Puff.Age / 0.04f), false);
+		Dust->SetCustomDataValue(Index, 0, Puff.Kind == 1 ? 1.f : (1.f - Through) * FMath::Min(1.f, Puff.Age / 0.04f), false);
+		Dust->SetCustomDataValue(Index, 2, static_cast<float>(Puff.Kind), false);
 		Dust->SetCustomDataValue(Index, 1, Puff.Seed, false);
 	}
 	Dust->MarkRenderStateDirty();
