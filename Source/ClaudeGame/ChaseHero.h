@@ -168,6 +168,8 @@ protected:
 	float HairTopSpeed = 600.f;
 
 private:
+	/** While he kneels he can only look a little to either side. The opening film hides the view, and a mouse moved during it would else send the first leap into the street. */
+	void FaceTheChase();
 	void Quit();
 	void ChangeQuality();
 	void Move(const FInputActionValue& Value);

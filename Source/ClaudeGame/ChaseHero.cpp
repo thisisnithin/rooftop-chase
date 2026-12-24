@@ -37,6 +37,7 @@ namespace
 	constexpr float PoseBlend = 0.14f;
 	constexpr float KneelStart = 2.6f;			// seconds into the clip where he is fully down on one knee
 	constexpr float KneelViewPitch = 9.f;		// degrees, looking up from behind him
+	constexpr float KneelViewTurn = 12.f;		// degrees he can look to either side before the first stomp
 	constexpr float CameraLagNormal = 260.f;	// cm
 	constexpr float CameraLagSwing = 110.f;		// cm
 	constexpr float SprintAnimSpeed = 900.f;	// ground speed at which the sprint clip looks right at rate 1
@@ -399,10 +400,27 @@ void AChaseHero::ReleaseJump()
 	ChaseMovement->ReleaseJump();
 }
 
+void AChaseHero::FaceTheChase()
+{
+	if (!bWaitingToStomp || !Controller)
+	{
+		return;
+	}
+	FRotator View = Controller->GetControlRotation();
+	const float Ahead = StartTransform.Rotator().Yaw;
+	const float Off = FMath::FindDeltaAngleDegrees(Ahead, View.Yaw);
+	if (FMath::Abs(Off) > KneelViewTurn)
+	{
+		View.Yaw = Ahead + FMath::Clamp(Off, -KneelViewTurn, KneelViewTurn);
+		Controller->SetControlRotation(View);
+	}
+}
+
 void AChaseHero::PressLaunch()
 {
 	if (bWaitingToStomp)
 	{
+		FaceTheChase();
 		// The opening stomp fires on the press, at full power.
 		bWaitingToStomp = false;
 		ChaseMovement->StompLaunch(1.f, GetLaunchDirection());
@@ -824,6 +842,7 @@ void AChaseHero::Tick(float DeltaSeconds)
 		HookCooldown = FMath::Max(0.f, HookCooldown - DeltaSeconds);
 		FindHookTarget();
 	}
+	FaceTheChase();
 	UpdateCamera(DeltaSeconds);
 	UpdatePose(DeltaSeconds);
 	if (bHanging)
