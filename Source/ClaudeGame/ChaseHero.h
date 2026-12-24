@@ -164,6 +164,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0, ClampMax = 1))
 	float HairDamping = 0.02f;
 
+	/** Share of the storm that reaches his hair. A full gust blows as hard as his own sprint and stood it on end while he knelt. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = "0", ClampMax = "1"))
+	float HairWindShare = 0.3f;
+
 	/** How rough the air round his head is, as a share of his speed. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0))
 	float HairFlutter = 0.55f;

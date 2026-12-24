@@ -3,6 +3,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
+#include "ChaseCameraArm.h"
 #include "ChaseHeroMesh.h"
 #include "ChaseHookPoint.h"
 #include "ChaseMovementComponent.h"
@@ -138,7 +139,7 @@ AChaseHero::AChaseHero(const FObjectInitializer& ObjectInitializer)
 	SpawnCollisionHandlingMethod = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;	// the engine's own nudge puts him under the pavement
 	bUseControllerRotationYaw = false;
 
-	CameraArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraArm"));
+	CameraArm = CreateDefaultSubobject<UChaseCameraArm>(TEXT("CameraArm"));
 	CameraArm->SetupAttachment(RootComponent);
 	CameraArm->bUsePawnControlRotation = true;
 	CameraArm->bEnableCameraLag = true;
@@ -892,7 +893,7 @@ void AChaseHero::Tick(float DeltaSeconds)
 	UpdateDust(DeltaSeconds);
 	const FVector Wind = Weather.IsValid() ? Weather->GetWind() : FVector::ZeroVector;
 	Coat->Follow(DeltaSeconds, Wind * CoatWindShare);
-	MoveHair(DeltaSeconds, Wind);
+	MoveHair(DeltaSeconds, Wind * HairWindShare);
 }
 
 void AChaseHero::MoveHair(float DeltaSeconds, const FVector& Wind)
