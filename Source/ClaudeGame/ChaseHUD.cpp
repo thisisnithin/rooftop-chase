@@ -1,5 +1,6 @@
 #include "ChaseHUD.h"
 #include "ChaseDirector.h"
+#include "ChaseGameMode.h"
 #include "ChaseHero.h"
 #include "ChaseHelicopter.h"
 #include "ChaseMovementComponent.h"
@@ -8,6 +9,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "HAL/IConsoleManager.h"
 
 void AChaseHUD::DrawLabel(const FString& Text, float X, float Y, float Scale, const FLinearColor& Colour, bool bCentred)
 {
@@ -22,6 +24,8 @@ void AChaseHUD::DrawLabel(const FString& Text, float X, float Y, float Scale, co
 
 namespace
 {
+	TAutoConsoleVariable<int32> FilmTest(TEXT("chase.Film"), 0, TEXT("1 leaves everything off the picture that a film would not show."));
+	bool IsFilming() { return FilmTest.GetValueOnGameThread() != 0; }
 	FString ToClock(float Seconds)
 	{
 		return FString::Printf(TEXT("%d:%04.1f"), FMath::FloorToInt32(Seconds / 60.f), FMath::Fmod(Seconds, 60.f));
@@ -104,7 +108,7 @@ void AChaseHUD::DrawScene(const AChaseDirector& Scene, float Size)
 	DrawRect(FLinearColor::Black, 0.f, 0.f, Canvas->ClipX, High);
 	DrawRect(FLinearColor::Black, 0.f, Canvas->ClipY - High, Canvas->ClipX, High);
 	const float Opening = Scene.GetOpeningTime();
-	if (Opening >= 0.f)
+	if (Opening >= 0.f && !IsFilming())
 	{
 		const float Shown = FMath::Clamp((Opening - 3.f) / 1.5f, 0.f, 0.75f);
 		DrawLabel(TEXT("RIGHT MOUSE  -  STOMP"), MidX, Canvas->ClipY - High * 0.68f, 1.7f * Size, FLinearColor(1.f, 1.f, 1.f, Shown), true);
@@ -117,7 +121,7 @@ void AChaseHUD::DrawScene(const AChaseDirector& Scene, float Size)
 		DrawLabel(TEXT("GOT IT"), MidX, Canvas->ClipY * 0.36f, 6.f * Size, FLinearColor(1.f, 0.9f, 0.6f, Shown), true);
 		DrawLabel(FString::Printf(TEXT("%s        falls  %d        best  %s"), *ToClock(Route->GetRunTime()), Route->GetFails(), *ToClock(Route->GetBestTime())), MidX, Canvas->ClipY * 0.50f, 2.2f * Size, FLinearColor(1.f, 1.f, 1.f, Shown), true);
 	}
-	if (Ending > 2.5f)
+	if (Ending > 2.5f && !IsFilming())
 	{
 		DrawLabel(TEXT("R  -  run it again"), MidX, Canvas->ClipY - High * 0.68f, 1.7f * Size, FLinearColor(1.f, 1.f, 1.f, 0.75f), true);
 	}
@@ -141,6 +145,10 @@ void AChaseHUD::DrawHUD()
 		const TActorIterator<AChaseRoute> Found(GetWorld());
 		ChaseRoute = Found ? *Found : nullptr;
 	}
+	if (const AChaseGameMode* Mode = GetWorld()->GetAuthGameMode<AChaseGameMode>(); Mode && !Mode->GetQualityText().IsEmpty())
+	{
+		DrawLabel(Mode->GetQualityText(), MidX, Canvas->ClipY * 0.14f, 2.4f * Size, FLinearColor::White, true);
+	}
 	if (!Director.IsValid())
 	{
 		const TActorIterator<AChaseDirector> Found(GetWorld());
@@ -153,6 +161,10 @@ void AChaseHUD::DrawHUD()
 		{
 			return;		// a film has no meters on it
 		}
+	}
+	if (IsFilming())
+	{
+		return;
 	}
 	if (const AChaseRoute* Route = ChaseRoute.Get(); Route && Route->GetHelicopter())
 	{
@@ -201,5 +213,5 @@ void AChaseHUD::DrawHUD()
 
 	const float KmPerHour = Movement->Velocity.Size() * 0.036f;
 	DrawLabel(FString::Printf(TEXT("%.0f km/h   %s"), KmPerHour, *Hero->GetMoveName()), 40.f * Size, Canvas->ClipY - 80.f * Size, 2.2f * Size, FLinearColor::White, false);
-	DrawLabel(TEXT("WASD run    SHIFT sprint    SPACE jump    RIGHT MOUSE hold + release: stomp launch    E grab    R restart"), 40.f * Size, 30.f * Size, 1.6f * Size, FLinearColor(1.f, 1.f, 1.f, 0.85f), false);
+	DrawLabel(TEXT("WASD run    SHIFT sprint    SPACE jump    RIGHT MOUSE hold + release: stomp launch    E grab    R restart    F2 picture    ESC quit"), 40.f * Size, 30.f * Size, 1.6f * Size, FLinearColor(1.f, 1.f, 1.f, 0.85f), false);
 }

@@ -8,6 +8,7 @@
 #include "ChaseMovementComponent.h"
 #include "ChaseMoveTuning.h"
 #include "ChaseCoat.h"
+#include "ChaseGameMode.h"
 #include "GroomAsset.h"
 #include "GroomComponent.h"
 #include "ChaseWeather.h"
@@ -27,6 +28,7 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "Materials/MaterialInterface.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -268,6 +270,8 @@ void AChaseHero::BuildInput()
 	GrappleAction = MakeAction(TEXT("IA_ChaseGrapple"), EInputActionValueType::Boolean);
 	SprintAction = MakeAction(TEXT("IA_ChaseSprint"), EInputActionValueType::Boolean);
 	RestartAction = MakeAction(TEXT("IA_ChaseRestart"), EInputActionValueType::Boolean);
+	QuitAction = MakeAction(TEXT("IA_ChaseQuit"), EInputActionValueType::Boolean);
+	QualityAction = MakeAction(TEXT("IA_ChaseQuality"), EInputActionValueType::Boolean);
 
 	InputMap = NewObject<UInputMappingContext>(this, TEXT("IMC_Chase"));
 	const auto MapMoveKey = [this](const FKey& Key, bool bVertical, bool bNegative)
@@ -289,6 +293,10 @@ void AChaseHero::BuildInput()
 	InputMap->MapKey(MoveAction, EKeys::Gamepad_Left2D).Modifiers.Add(NewObject<UInputModifierDeadZone>(InputMap));
 	InputMap->MapKey(LookMouseAction, EKeys::Mouse2D);
 	InputMap->MapKey(LookStickAction, EKeys::Gamepad_Right2D).Modifiers.Add(NewObject<UInputModifierDeadZone>(InputMap));
+#if !WITH_EDITOR		// in the editor these keys are the editor's own
+	InputMap->MapKey(QuitAction, EKeys::Escape);
+	InputMap->MapKey(QualityAction, EKeys::F2);
+#endif
 	InputMap->MapKey(JumpAction, EKeys::SpaceBar);
 	InputMap->MapKey(JumpAction, EKeys::Gamepad_FaceButton_Bottom);
 	InputMap->MapKey(SprintAction, EKeys::LeftShift);
@@ -330,6 +338,21 @@ void AChaseHero::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 	Input->BindAction(SprintAction, ETriggerEvent::Started, this, &AChaseHero::PressSprint);
 	Input->BindAction(SprintAction, ETriggerEvent::Completed, this, &AChaseHero::ReleaseSprint);
 	Input->BindAction(RestartAction, ETriggerEvent::Started, this, &AChaseHero::Restart);
+	Input->BindAction(QuitAction, ETriggerEvent::Started, this, &AChaseHero::Quit);
+	Input->BindAction(QualityAction, ETriggerEvent::Started, this, &AChaseHero::ChangeQuality);
+}
+
+void AChaseHero::Quit()
+{
+	UKismetSystemLibrary::QuitGame(this, Cast<APlayerController>(Controller), EQuitPreference::Quit, false);
+}
+
+void AChaseHero::ChangeQuality()
+{
+	if (AChaseGameMode* Mode = GetWorld()->GetAuthGameMode<AChaseGameMode>())
+	{
+		Mode->NextQuality();
+	}
 }
 
 void AChaseHero::Move(const FInputActionValue& Value)

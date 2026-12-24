@@ -168,6 +168,8 @@ protected:
 	float HairTopSpeed = 600.f;
 
 private:
+	void Quit();
+	void ChangeQuality();
 	void Move(const FInputActionValue& Value);
 	void LookMouse(const FInputActionValue& Value);
 	void LookStick(const FInputActionValue& Value);
@@ -245,6 +247,10 @@ private:
 	TObjectPtr<UInputAction> SprintAction;
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> RestartAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> QuitAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> QualityAction;
 
 	struct FChunk
 	{
