@@ -24,7 +24,7 @@ for t in jobs:
 # --- numbers ChaseWeather.cpp writes every frame -----------------------------------
 SHARED = DIR + '/MPC_Weather'
 shared = unreal.load_asset(SHARED) if EAL.does_asset_exist(SHARED) else AT.create_asset('MPC_Weather', DIR, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
-VECTORS, SCALARS = ['RainFall', 'RainGone', 'Eye', 'EyeSpeed'] + ['Step%d' % i for i in range(8)] + ['Blast'], ['Now', 'Flash']
+VECTORS, SCALARS = ['RainFall', 'RainGone', 'Eye', 'EyeSpeed'] + ['Step%d' % i for i in range(8)] + ['Blast', 'Slide0', 'Slide1', 'SlideNow0', 'SlideNow1'], ['Now', 'Flash']
 if len(shared.get_editor_property('vector_parameters')) != len(VECTORS):
     v, s = [], []
     for n in VECTORS:
@@ -33,17 +33,21 @@ if len(shared.get_editor_property('vector_parameters')) != len(VECTORS):
         q = unreal.CollectionScalarParameter(); q.set_editor_property('parameter_name', n); s.append(q)
     shared.set_editor_property('vector_parameters', v); shared.set_editor_property('scalar_parameters', s); EAL.save_loaded_asset(shared, False)
 
+ONLY = globals().get('ONLY')                       # names, to make only these again
 class Mat:
     def __init__(self, name, **props):
-        path = DIR + '/' + name; self.path = path
+        path = DIR + '/' + name; self.path = path; self.off = bool(ONLY) and name not in ONLY and EAL.does_asset_exist(path)
+        if self.off: self.m = unreal.load_asset(path); return
         self.m = unreal.load_asset(path) if EAL.does_asset_exist(path) else AT.create_asset(name, DIR, unreal.Material, unreal.MaterialFactoryNew())
         MEL.delete_all_material_expressions(self.m); self.y = 0
         for k, v in props.items(): self.m.set_editor_property(k, v)
     def node(self, cls, **props):
+        if self.off: return None
         self.y += 90; e = MEL.create_material_expression(self.m, getattr(unreal, 'MaterialExpression' + cls), -900, self.y)
         for k, v in props.items(): e.set_editor_property(k, v)
         return e
     def link(self, a, b, pin='', out=''):
+        if self.off: return
         if not MEL.connect_material_expressions(a, out, b, pin): raise RuntimeError('%s: no join %s' % (self.path, pin))
     def uv(self, i=0, scale=1.0): return self.node('TextureCoordinate', coordinate_index=i, u_tiling=scale, v_tiling=scale)
     def tex(self, name, uv, kind='Color'):
@@ -52,6 +56,7 @@ class Mat:
     def number(self, name, v): return self.node('ScalarParameter', parameter_name=name, default_value=v)
     def vector(self, name, v): return self.node('VectorParameter', parameter_name=name, default_value=unreal.LinearColor(*v))
     def code(self, kind, text, extra=(), **inputs):
+        if self.off: return None
         e = self.node('Custom', output_type=kind); pins = []
         for n in inputs:
             i = unreal.CustomInput(); i.set_editor_property('input_name', n); pins.append(i)
@@ -63,8 +68,11 @@ class Mat:
             src, pin = src if isinstance(src, tuple) else (src, ''); self.link(src, e, n, pin)
         return e
     def out(self, src, prop, pin=''):
+        if self.off: return
         if not MEL.connect_material_property(src, pin, getattr(P, 'MP_' + prop)): raise RuntimeError('%s: %s' % (self.path, prop))
-    def done(self): MEL.recompile_material(self.m); return EAL.save_asset(self.path, False)
+    def done(self):
+        if self.off: return 'kept'
+        MEL.recompile_material(self.m); return EAL.save_asset(self.path, False)
 
 NOISE = """
 struct FN
@@ -109,7 +117,18 @@ struct FN
 		float r = length(d) + 260 * (cloud(cm / 110) - 0.5) + 60 * (noise(float2(a * 5 + 40, length(d) / 120)) - 0.5), edge = 360 * b.w * saturate(age / 0.04) * lerp(1, 0, saturate((age - 1.2) / 7));
 		return smoothstep(edge, edge * 0.55 - 8, r);
 	}
-	float2 surge(float2 cm, float now, float4 b)
+	// A shoe sliding from s.xy to s.zw: the streak it leaves bare, and the water it shoves ahead and out to both sides. T is (time now, how hard).
+float streak(float2 cm, float now, float4 s, float4 t, out float2 push)
+{
+	push = 0; float age = now - t.x; if (t.y <= 0 || age > 2.2) return 0;
+	float2 ab = s.zw - s.xy; float len = length(ab); if (len < 1) return 0; float2 way = ab / len;
+	float u = saturate(dot(cm - s.xy, way) / len), old = age + (1 - u) * 0.38; float2 off = cm - s.xy - ab * u; float d = length(off) + 1e-3;
+	float wide = (12 + 7 * t.y) * (0.75 + 0.5 * noise(cm / 6)), out_ = wide + 5 + old * 46;					// the ridges at its sides run outwards
+	float2 q = cm - s.zw; float r = length(q) + 1e-3, bow = 13 + 9 * t.y + age * 60, f = dot(q / r, way);
+	push = off / d * sin(clamp((d - out_) * 0.42, -3.14, 3.14)) * exp(-old * 3.2) * t.y * 0.9 + q / r * sin(clamp((r - bow) * 0.33, -3.14, 3.14)) * smoothstep(-0.25, 0.6, f) * exp(-age * 4.5) * t.y * 1.7;
+	return exp(-pow(d / wide, 4)) * saturate(1.25 - old * 0.75) * saturate(t.y * 2);
+}
+float2 surge(float2 cm, float now, float4 b)
 	{
 		float age = now - b.z; if (age < 0 || age > 2.5 || b.w <= 0) return 0;
 		float2 d = cm - b.xy; float r = length(d) + 1e-3, w = r - front(age, b.w); float ahead = w > 0 ? exp(-w * 0.02) : exp(w * 0.10);
@@ -125,17 +144,20 @@ def steps(m): return {'S%d' % i: (m.shared('Step%d' % i), '') for i in range(8)}
 GONE = ' + '.join('N.gone(W.xy, Now, S%d)' % i for i in range(8))
 STEPS = ' + '.join('N.step(W.xy, Now, S%d)' % i for i in range(8))
 
+def feet(m): return dict(Now=m.shared('Now'), Blast=(m.shared('Blast'), ''), **{n: (m.shared(n), '') for n in ('Slide0', 'Slide1', 'SlideNow0', 'SlideNow1')}, **steps(m))
+WET = "float2 cm = W.xy, pa, pb; float bare = saturate(N.streak(cm, Now, Slide0, SlideNow0, pa) + N.streak(cm, Now, Slide1, SlideNow1, pb)), moved = saturate(max(bare, " + GONE + ")), blown = N.dry(cm, Now, Blast); float2 wave = pa + pb + " + STEPS + " + N.surge(cm, Now, Blast); float near = saturate(1 - away / 4500); float2 drops = (N.rings(cm, Now, 34) + 0.7 * N.rings(cm + 500, Now, 21)) * near;\n"
+COVER = "#define COVER(at) Cover.Load(int3(int2(floor((at) / 100)) & 127, 0)).r		// how high the topmost surface is there, cm (AChaseWeather::UpdateCover)\n"
+def cover(m): return m.node('TextureObjectParameter', parameter_name='Cover', texture=unreal.load_asset('/Engine/EngineResources/Black'))
+
 # --- wet roof: he runs on this one ----------------------------------------------------
 m = Mat('M_WetRoof', **UP); uv = m.uv(0, 0.33); uv2 = m.uv(0, 0.21)
 a, b = m.tex('concrete_floor_worn_001_Diffuse', uv), m.tex('bitumen_Diffuse', uv2)
 n, nb = m.tex('concrete_floor_worn_001_nor_dx', uv, 'Normal'), m.tex('bitumen_nor_dx', uv2, 'Normal')
 r = m.tex('concrete_floor_worn_001_Rough', uv, 'Masks')
-c = m.code(F3, NOISE + SEEN + """
-	float2 cm = W.xy; float patch = smoothstep(0.45, 0.6, N.cloud(cm / 900 + 40));
-	float low = N.cloud(cm / 420) + 0.10 * N.cloud(cm / 60); float pool = smoothstep(0.44, 0.52, low) * (1 - saturate(%s)), damp = smoothstep(0.26, 0.46, low); float blown = N.dry(cm, Now, Blast); pool *= 1 - blown; damp *= 1 - 0.45 * blown;
-	float near = saturate(1 - away / 4500);
-	float2 slope = (N.rings(cm, Now, 34) + 0.7 * N.rings(cm + 500, Now, 21)) * near * 0.30;
-	float2 feet = %s + N.surge(cm, Now, Blast);
+c = m.code(F3, NOISE + SEEN + WET + """
+	float patch = smoothstep(0.45, 0.6, N.cloud(cm / 900 + 40));
+	float low = N.cloud(cm / 420) + 0.10 * N.cloud(cm / 60); float pool = smoothstep(0.44, 0.52, low) * (1 - moved), damp = smoothstep(0.26, 0.46, low);  pool *= 1 - blown; damp *= 1 - 0.45 * blown;
+	float2 slope = drops * 0.30, feet = wave;
 	float2 grain = lerp(NA.xy, NB.xy, patch) * saturate(1 - away / 9000);
 	float2 film = (float2(N.noise(cm / 9 + Now * 2.2), N.noise(cm / 9 - Now * 1.9 + 50)) - 0.5) * 0.10 * near;
 	float2 tilt = lerp(grain * 0.75 + film + slope * 0.35 + feet * 0.25, slope + film * 0.4 + feet, pool);
@@ -144,7 +166,7 @@ c = m.code(F3, NOISE + SEEN + """
 	Spec = lerp(0.5, 0.35, pool);
 	float3 dry = lerp(A * 0.75, B * 0.85, patch) * (0.8 + 0.4 * N.cloud(cm / 260 + 9));
 	return dry * lerp(lerp(0.55, 0.36, damp), 0.22, pool);
-""" % (GONE, STEPS), [('Normal', F3), ('Rough', F1), ('Spec', F1)], A=(a, 'RGB'), B=(b, 'RGB'), NA=(n, 'RGB'), NB=(nb, 'RGB'), RA=(r, 'R'), Now=m.shared('Now'), Blast=(m.shared('Blast'), ''), **steps(m))
+""", [('Normal', F3), ('Rough', F1), ('Spec', F1)], A=(a, 'RGB'), B=(b, 'RGB'), NA=(n, 'RGB'), NB=(nb, 'RGB'), RA=(r, 'R'), **feet(m))
 m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'NORMAL', 'Normal'); m.out(c, 'ROUGHNESS', 'Rough'); m.out(c, 'SPECULAR', 'Spec'); done['roof'] = m.done()
 
 # --- concrete walls, rain running down them ---------------------------------------------
@@ -156,18 +178,19 @@ c = m.code(F3, NOISE + SEEN + """
 	float dirt = lerp(0.62, 1.0, smoothstep(0.25, 0.75, run)) * lerp(0.75, 1.05, N.cloud(float2(along, z) / 9));
 	float trickle = smoothstep(0.62, 0.80, N.noise(float2(along * 11, z * 0.9 + Now * 1.7))) * saturate(1 - away / 6000);
 	Rough = clamp(0.40 + (R - 0.5) * 0.35 - trickle * 0.28 - (1 - dirt) * 0.25, 0.08, 0.75);
+	if (Face.z < -0.5) { Rough = 0.72 + (R - 0.5) * 0.3; dirt = lerp(0.8, 1.0, N.cloud(W.xy / 400)); }      // rain never reaches a ceiling
 	return lerp(tint, tint * A * 2.6, 0.75) * dirt * 0.62;
-""", [('Rough', F1)], A=(a, 'RGB'), R=(r, 'R'), Id=m.uv(1), Now=m.shared('Now'))
+""", [('Rough', F1)], A=(a, 'RGB'), R=(r, 'R'), Id=m.uv(1), Now=m.shared('Now'), Face=m.node('VertexNormalWS'))
 m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'ROUGHNESS', 'Rough'); m.out(n, 'NORMAL', 'RGB'); done['wall'] = m.done()
 
 # --- windows with a room behind each one -----------------------------------------------------
 m = Mat('M_Glass'); view = m.node('Transform', transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_TANGENT); m.link(m.node('CameraVectorWS'), view)
 c = m.code(F3, NOISE + SEEN + """
 	float2 cell = floor(Uv), f = frac(Uv); float seed = floor(Id.y * 997 + 0.5);      // whole numbers, or tiny rounding makes a window flicker
-	float h = N.hash(cell + seed), office = N.hash(float2(floor(cell.x / 6), cell.y) + seed * 3), whole = N.hash(float2(cell.y, seed));
-	float lit = step(0.70, office) * step(0.18, h) + step(0.955, h) + step(0.93, whole) * step(0.1, h); lit = saturate(lit);
-	float3 warm = float3(1.0, 0.62, 0.30), white = float3(1.0, 0.86, 0.66), cool = float3(0.70, 0.88, 1.0);
-	float pick = N.hash(float2(floor(cell.x / 6) + 5, cell.y + 3) + seed); float3 lamp = pick < 0.35 ? warm : pick < 0.75 ? white : cool;
+		int kind = (int)(Id.x * 64 + 0.5), spans[5] = { 2, 1, 3, 3, 2 }; bool home = kind >= 8;      // the same questions as in ChaseCity.cpp, so the real rooms that come nearer have the same lights on
+	float2 at = float2(floor(cell.x / spans[kind % 8]), cell.y); float own = N.hash(at + seed), group = N.hash(float2(floor(at.x / 3), at.y) + seed * 3);
+	float lit = home ? step(0.55, own) : saturate(step(0.52, group) * step(0.14, own) + step(0.94, own) + step(0.94, N.hash(float2(at.y, seed))));
+	float3 lamp = lerp(float3(0.72, 0.87, 1.0), float3(1.0, 0.70, 0.40), saturate((home ? 0.85 : N.hash(float2(seed, 7))) + (N.hash(at + seed + 3) - 0.5) * 0.3));
 	// Follow the line of sight into a box room one window wide.
 	float3 d = normalize(float3(-V.x, -V.y, -max(V.z, 0.04))); float depth = 1.6; float3 p = float3(f, 0);
 	float3 inv = 1 / select(abs(d) < 1e-4, 1e-4, d); float3 t3 = float3((d.x > 0 ? 1 - p.x : -p.x) * inv.x, (d.y > 0 ? 1 - p.y : -p.y) * inv.y, depth / max(-d.z, 1e-3));
@@ -177,48 +200,101 @@ c = m.code(F3, NOISE + SEEN + """
 	if (ceiling) room = lamp * (0.6 + 3.2 * step(0.30, frac(hit.x * 1.0)) * step(frac(hit.x), 0.70) * step(0.45, frac(-hit.z * 1.6)));
 	else if (wall) { float shelf = N.hash(float2(floor(hit.x * 5), cell.x) + cell.y); float up = UpY > 0 ? hit.y : 1 - hit.y; room *= up < 0.15 + 0.42 * shelf ? 0.25 : 0.9; }
 	float blind = N.hash(cell + seed + 9), high = UpY > 0 ? 1 - f.y : f.y;
-	if (blind > 0.72 && high < (blind - 0.72) * 3.0) room = lamp * (0.40 + 0.12 * step(0.5, frac(high * 22)));
+	if (blind > 0.66 && high < 0.1 + (blind - 0.66) * 2.5) room = lamp * (0.40 + 0.12 * step(0.5, frac(high * 22)));
 	float tall = UpY > 0 ? hit.y : 1 - hit.y; if (!ceiling) room *= lerp(0.35, 1.0, smoothstep(0.0, 0.9, tall)) * (0.75 + 0.35 * N.noise(float2(hit.x * 3 + cell.x * 5, hit.z * 3 + tall * 2)));
 	room = lerp(room, lamp * 0.45, saturate(away / 60000));
-	float bright = 0.35 + 1.0 * N.hash(cell + seed + 21);
+	float bright = 0.55 + 0.6 * N.hash(at + seed + 21);
 	Emit = lit * room * bright * Power + (1 - lit) * lamp * 0.006;
 	Rough = 0.045 + 0.05 * N.noise(W.xy / 40 + W.z / 25);
 	return float3(0.012, 0.016, 0.020);
-""", [('Emit', F3), ('Rough', F1)], Uv=m.uv(0), Id=m.uv(1), V=view, UpY=m.node('Constant', r=-1.0), Power=m.number('Power', 0.85))
+""", [('Emit', F3), ('Rough', F1)], Uv=m.uv(0), Id=m.uv(1), V=view, UpY=m.node('Constant', r=-1.0), Power=m.number('Power', 0.50))
 m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'EMISSIVE_COLOR', 'Emit'); m.out(c, 'ROUGHNESS', 'Rough'); done['glass'] = m.done()
 
 # --- metal trim, and small lights ---------------------------------------------------------------
 m = Mat('M_Metal'); c = m.code(F3, NOISE + SEEN + "Rough = 0.22 + 0.25 * N.cloud(W.xy / 70 + W.z / 90); return Tint * (0.7 + 0.5 * N.cloud(W.xy / 130 + W.z / 60));", [('Rough', F1)], Tint=(m.vector('Tint', (0.10, 0.11, 0.12, 1)), ''))
 m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'ROUGHNESS', 'Rough'); m.out(m.number('Metal', 0.85), 'METALLIC'); done['metal'] = m.done()
+for k in range(4):                                    # rooftop signs: our own artwork on a screen of small lamps
+    t = unreal.AssetImportTask(); t.filename, t.destination_path, t.destination_name, t.automated, t.replace_existing, t.save = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()) + 'ArtSource/Signs/sign%d.png' % k, DIR, 'T_Sign%d' % k, True, True, True
+    if not EAL.does_asset_exist(DIR + '/T_Sign%d' % k): unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([t])
+    m = Mat('M_Sign%d' % k); at = m.node('LocalPosition', local_origin=unreal.LocalPositionOrigin.INSTANCE); art = m.node('TextureObject', texture=unreal.load_asset(DIR + '/T_Sign%d' % k))
+    c = m.code(F3, NOISE + SEEN + '''float2 uv = float2(At.x / 870 + 0.5, 0.5 - (At.z - 360) / 230); float2 lamp = uv * float2(870, 230) / 1.6, cell = (floor(lamp) + 0.5) * 1.6 / float2(870, 230);		// one lamp every 16 mm
+	float near = saturate(1 - away / 900); float3 far = Texture2DSample(Art, ArtSampler, uv).rgb, one = Texture2DSampleLevel(Art, ArtSampler, cell, 0).rgb * 2.6 * smoothstep(0.42, 0.26, length(frac(lamp) - 0.5));
+	Glow = lerp(far, one, near) * 2.4; return 0.012;''', [('Glow', F3)], At=at, Art=art); m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'EMISSIVE_COLOR', 'Glow'); m.out(m.node('Constant', r=0.22), 'ROUGHNESS'); done['sign%d' % k] = m.done()
 m = Mat('M_Glow'); c = m.code(F3, NOISE + """
 	if (Id.x > 0.8) return float3(1, 0.04, 0.02) * (0.4 + 14 * smoothstep(0.55, 0.9, sin(Now * 2.6)));
 	float s = Id.y; float3 c = s < 0.3 ? float3(0.25, 0.65, 1.0) : s < 0.55 ? float3(1.0, 0.72, 0.40) : s < 0.8 ? float3(0.80, 0.92, 1.0) : float3(1.0, 0.18, 0.12); return c * 5;
 """, Id=m.uv(1), Now=m.shared('Now')); m.out(c, 'EMISSIVE_COLOR'); done['glow'] = m.done()
 m = Mat('M_Lamp', shading_model=unreal.MaterialShadingModel.MSM_UNLIT); k = m.node('Multiply'); m.link(m.vector('Tint', (1, 0.75, 0.45, 1)), k, 'A'); m.link(m.number('Power', 8), k, 'B'); m.out(k, 'EMISSIVE_COLOR'); done['lamp'] = m.done()
 
-# --- streets: wet asphalt with cars that move ------------------------------------------------------
-m = Mat('M_Road', **UP); c = m.code(F3, NOISE + SEEN + """
-	float wide = Id.x * 32, lanes = max(1, round(wide / 3.4)); float x = Uv.x * lanes;
-	float paint = step(abs(frac(x + 0.5) - 0.5) * 3.4, 0.07) * step(0.5, frac(Uv.y / 6)) * step(0.5, x) * step(x, lanes - 0.5);
-	Rough = lerp(0.11, 0.045, smoothstep(0.35, 0.65, N.cloud(W.xy / 700)));      // smooth, well drained asphalt under one even film of water: no puddles
-	return lerp(0.028, 0.35, paint).xxx;
-""", [('Rough', F1)], Uv=m.uv(0), Id=m.uv(1)); m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'ROUGHNESS', 'Rough'); m.out(m.node('Constant3Vector', constant=unreal.LinearColor(0, 0, 1, 1)), 'NORMAL'); done['road'] = m.done()
+# --- the ground of the city (ground_model.py). UV0 is metres ------------------------------------------------------
+TARMAC = """float film = saturate(0.42 + 1.1 * N.cloud(cm / 620) - 0.25) * (1 - 0.92 * moved) * (1 - 0.75 * blown);		// rain stands a hair deep in the grain, and the tops of the stones just reach through it
+	float2 cell = cm / float2(1130, 870); cell.x += 0.37 * floor(cell.y); float2 id = floor(cell), f = frac(cell); float mend = step(0.90, N.hash(id + 3)); float2 lo = 0.12 + 0.2 * N.hash2(id), hi = 0.55 + 0.35 * N.hash2(id + 9);		// neat square repairs with a sealed seam
+	float2 in_ = min(f - lo, hi - f) * float2(1130, 870); float edge = min(in_.x, in_.y); mend *= step(0, edge + 3); float seam = mend * smoothstep(3.5, 1.5, abs(edge));
+	float2 grain = (NA.xy * 0.75 + NB.xy * 0.45) * saturate(1 - away / 6000); float2 tilt = grain * lerp(0.85, 0.05, film) + drops * 0.16 * film + wave * 0.8;
+	Normal = normalize(float3(tilt, 1)); Rough = lerp(0.30, lerp(0.050, 0.022, saturate(away / 9000)), film); Spec = lerp(0.5, 0.42, film);
+	float3 stone = A * lerp(0.42, 0.24, film) * lerp(1, 0.72, mend) * lerp(0.85, 1.12, N.cloud(cm / 340 + 11)); stone = lerp(stone, 0.006, seam);
+"""
+def ground(name, text):
+    m = Mat(name, **UP); uv, uv2 = m.uv(0, 0.42), m.uv(0, 0.19)
+    c = m.code(F3, NOISE + SEEN + WET + TARMAC + text, [('Normal', F3), ('Rough', F1), ('Spec', F1)], A=(m.tex('asphalt_02_Diffuse', uv), 'RGB'), NA=(m.tex('asphalt_02_nor_dx', uv, 'Normal'), 'RGB'), NB=(m.tex('asphalt_02_nor_dx', uv2, 'Normal'), 'RGB'), **feet(m))
+    m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'NORMAL', 'Normal'); m.out(c, 'ROUGHNESS', 'Rough'); m.out(c, 'SPECULAR', 'Spec'); done[name] = m.done()
+ground('M_Asphalt', 'return stone;')
+for n, c in (('White', '0.62, 0.62, 0.59'), ('Yellow', '0.62, 0.36, 0.020')): ground('M_Paint' + n, 'float worn = smoothstep(0.60, 0.80, N.cloud(cm / 26) * 0.55 + dot(A, 1.1) * 0.6); Rough = lerp(0.075, Rough, 0.4 + 0.6 * worn); return lerp(float3(%s) * (0.86 + 0.14 * N.noise(cm / 1.3)), stone, worn * 0.75);' % c)
+SLABS = """float2 cell = cm / Slab; cell.x += Shift * fmod(floor(abs(cell.y)), 2); float2 e = abs(frac(cell) - 0.5) * Slab, half_ = Slab * 0.5; float joint = smoothstep(0.75, 0.25, min(half_.x - e.x, half_.y - e.y)) * saturate(1 - away / 9000), own = N.hash(floor(cell));
+	float film = saturate(0.35 + 1.2 * N.cloud(cm / 430) - 0.25) * (1 - 0.9 * moved) * (1 - 0.7 * blown); float2 rock = float2(N.hash2(floor(cell)) - 0.5) * 0.010, fine = (float2(N.noise(cm / 0.7), N.noise(cm / 0.7 + 50)) - 0.5) * 0.16 * saturate(1 - away / 1500);
+	Normal = normalize(float3(rock + fine * (1 - 0.85 * film) + drops * 0.17 * film + wave * 0.8, 1)); Rough = lerp(lerp(0.26, 0.055, film), 0.40, joint * 0.7);
+"""
+def slabs(name, size, shift, colour):
+    m = Mat(name, **UP); c = m.code(F3, NOISE + SEEN + WET + 'const float2 Slab = float2(%s); const float Shift = %s;' % (size, shift) + SLABS + 'float speck = 0.80 + 0.4 * N.noise(cm / 0.55) * saturate(1 - away / 1200) + 0.2 * saturate(away / 1200); return lerp(%s * speck * lerp(1.0, 0.62, film), 0.02, joint);' % colour, [('Normal', F3), ('Rough', F1)], **feet(m))
+    m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'NORMAL', 'Normal'); m.out(c, 'ROUGHNESS', 'Rough'); done[name] = m.done()
+slabs('M_Footway', '60, 30', '0.5', 'float3(0.20, 0.195, 0.185) * (0.78 + 0.44 * own)')
+slabs('M_Plaza', '90, 90', '0.0', 'lerp(float3(0.25, 0.24, 0.225), float3(0.13, 0.125, 0.12), step(0.5, frac(floor(cell.x / 6) * 0.5 + floor(cell.y / 6) * 0.5)) * 0.55) * (0.86 + 0.28 * own)')
+m = Mat('M_Grass', **UP); c = m.code(F3, NOISE + SEEN + """
+	float2 cm = W.xy; float close = saturate(1 - away / 2500); float2 turned = float2(cm.x * 0.8 + cm.y * 0.6, cm.y * 0.8 - cm.x * 0.6); float blade = N.noise(float2(cm.x / 0.45, cm.y / 3.2)) * 0.5 + N.noise(float2(turned.x / 2.8, turned.y / 0.5)) * 0.5; float tuft = N.cloud(cm / 24), wide = N.cloud(cm / 700);
+	float2 lean = float2(blade - 0.5, N.noise(cm / 1.1 + 40) - 0.5) * lerp(0.35, 1.5, close) + (float2(N.noise(cm / 14), N.noise(cm / 14 + 9)) - 0.5) * 0.5; Normal = normalize(float3(lean, 1)); Rough = lerp(0.55, 0.24, blade * blade * close + 0.3 * tuft);
+	return lerp(float3(0.012, 0.030, 0.008), float3(0.050, 0.095, 0.022), saturate(blade * 0.7 + tuft * 0.5 - 0.1)) * (0.65 + 0.6 * wide);
+""", [('Normal', F3), ('Rough', F1)]); m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'NORMAL', 'Normal'); m.out(c, 'ROUGHNESS', 'Rough'); done['M_Grass'] = m.done()
+m = Mat('M_Kerb'); c = m.code(F3, NOISE + SEEN + "float along = (W.x + W.y) / 100; float wet = N.cloud(W.xy / 60 + W.z / 15), stain = N.noise(float2(along * 3, W.z / 6)); Rough = lerp(0.34, 0.10, wet); return float3(0.33, 0.325, 0.31) * lerp(0.55, 0.9, stain) * lerp(1, 0.7, wet) * (0.9 + 0.2 * N.noise(W.xy / 0.8 + W.z));", [('Rough', F1)]); m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'ROUGHNESS', 'Rough'); done['M_Kerb'] = m.done()
+m = Mat('M_Quay'); c = m.code(F3, NOISE + SEEN + """
+	float along = abs(dot(W.xy, float2(0.77, 0.64))) + 0.0; float2 q = float2(along / 120, W.z / 45); q.x += 0.5 * fmod(floor(abs(q.y) + 100), 2); float2 e = abs(frac(q) - 0.5) * float2(120, 45); float joint = smoothstep(1.6, 0.6, min(60 - e.x, 22.5 - e.y)) * saturate(1 - away / 6000), own = N.hash(floor(q));
+	float tide = smoothstep(-60, -150, W.z + 25 * N.noise(W.xy / 90)), run = N.noise(float2(along / 17, W.z / 130)); Rough = lerp(0.42, 0.12, saturate(run * 0.7 + tide)); return lerp(float3(0.23, 0.22, 0.20) * (0.7 + 0.5 * own) * lerp(0.6, 1, run), float3(0.018, 0.024, 0.012), tide * 0.85) * lerp(1, 0.25, joint);
+""", [('Rough', F1)]); m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'ROUGHNESS', 'Rough'); done['M_Quay'] = m.done()
 
 # --- traffic: each copy brings its paint, where its lane is in slowing down, and which way it signals (AChaseTraffic) ---
-def auto(name, code, slot='EMISSIVE_COLOR', base=(0.02, 0.02, 0.02), rough=0.08, metal=0.0):
-    m = Mat(name, used_with_instanced_static_meshes=True); own = [m.node('PerInstanceCustomData', data_index=i, const_default_value=0.0) for i in range(3)]
-    c = m.code(F3, code, Own=own[0], Phase=own[1], Signal=own[2], Now=m.shared('Now')); m.out(c, slot)
-    if slot != 'BASE_COLOR': m.out(m.node('Constant3Vector', constant=unreal.LinearColor(*base, 1)), 'BASE_COLOR')
-    m.out(m.node('Constant', r=rough), 'ROUGHNESS'); m.out(m.node('Constant', r=metal), 'METALLIC'); done[name] = m.done()
+BEADS = """float2 beads = 0; float close = saturate(1 - away / 800); if (close > 0) for (int k = 0; k < 2; ++k)			// rain standing on the paint in drops
+	{ float2 q = Uv * (k ? 190 : 85) + k * 7.3, id = floor(q); float2 h = N.hash2(id), d = frac(q) - 0.5 - (h - 0.5) * 0.5; float r = 0.10 + 0.20 * h.x, l = length(d); beads += d / r * smoothstep(r, r * 0.55, l) * step(0.35, h.y) * (k ? 0.45 : 0.75) * close; }
+"""
+def auto(name, colour, rough=0.08, metal=0.0, glow='0', wet=0.6, **use):
+    """One material of a vehicle. Every copy knows its paint, how hard it brakes, which way it turns and how far it has rolled."""
+    turning = use.pop('turning', False); m = Mat(name, used_with_instanced_static_meshes=True, **({'tangent_space_normal': False} if turning else {}), **use); own = [m.node('PerInstanceCustomData', data_index=i, const_default_value=0.0) for i in range(4)]
+    c = m.code(F3, NOISE + SEEN + BEADS + 'Glow = %s; Normal = normalize(float3(beads * %s, 1)); %s' % (glow, wet, colour if 'return' in colour else 'return float3(%s);' % colour), [('Glow', F3), ('Normal', F3)], Uv=m.uv(0), Own=own[0], Braking=own[1], Signal=own[2], Now=m.shared('Now'))
+    m.out(c, 'BASE_COLOR', 'return'); m.out(m.node('Constant', r=rough), 'ROUGHNESS'); m.out(m.node('Constant', r=metal), 'METALLIC')
+    if glow != '0': m.out(c, 'EMISSIVE_COLOR', 'Glow')
+    if use.get('shading_model') == unreal.MaterialShadingModel.MSM_CLEAR_COAT: m.out(m.node('Constant', r=1), 'CUSTOM_DATA0'); m.out(m.node('Constant', r=0.03), 'CUSTOM_DATA1')
+    if turning:                                       # UV holds the axle in metres; the wheel is turned by the way driven
+        S = unreal.MaterialVectorCoordTransformSource; D = unreal.MaterialVectorCoordTransform; at = m.node('LocalPosition', local_origin=unreal.LocalPositionOrigin.INSTANCE)
+        spin = 'float2 axle = float2(Uv.x, 1 - Uv.y) * 100; float s, c; sincos(Rolled / max(axle.y, 1), s, c); '
+        w = m.code(F3, spin + 'float2 p = At.xz - axle; return float3(p.x * c + p.y * s - p.x, 0, -p.x * s + p.y * c - p.y);', Uv=m.uv(0), At=at, Rolled=own[3]); t = m.node('TransformVector' if False else 'Transform', transform_source_type=S.TRANSFORMSOURCE_INSTANCE, transform_type=D.TRANSFORM_WORLD); m.link(w, t); m.out(t, 'WORLD_POSITION_OFFSET')
+        a = m.node('Transform', transform_source_type=S.TRANSFORMSOURCE_WORLD, transform_type=D.TRANSFORM_INSTANCE); m.link(m.node('VertexNormalWS'), a); n = m.code(F3, spin + 'return float3(V.x * c + V.z * s, V.y, -V.x * s + V.z * c);', Uv=m.uv(0), V=a, Rolled=own[3]); b = m.node('Transform', transform_source_type=S.TRANSFORMSOURCE_INSTANCE, transform_type=D.TRANSFORM_WORLD); m.link(n, b); m.out(b, 'NORMAL')
+    else: m.out(c, 'NORMAL', 'Normal')
+    done[name] = m.done()
+COAT = dict(shading_model=unreal.MaterialShadingModel.MSM_CLEAR_COAT)
 auto('M_CarPaint', """int k = (int)(Own + 0.5); return k == 0 ? float3(0.62, 0.62, 0.60) : k == 1 ? float3(0.36, 0.37, 0.38) : k == 2 ? float3(0.10, 0.105, 0.11) : k == 3 ? float3(0.012, 0.012, 0.014) : k == 4 ? float3(0.015, 0.035, 0.11)
-	: k == 5 ? float3(0.20, 0.012, 0.010) : k == 6 ? float3(0.01, 0.09, 0.42) : k == 7 ? float3(0.72, 0.42, 0.01) : k == 8 ? float3(0.16, 0.42, 0.05) : float3(0.42, 0.02, 0.02);""", 'BASE_COLOR', rough=0.12, metal=0.15)
-auto('M_CarGlass', 'return 0;', base=(0.008, 0.009, 0.010), rough=0.03); auto('M_CarDark', 'return 0;', rough=0.45); auto('M_CarTrim', 'return 0;', base=(0.5, 0.5, 0.5), rough=0.2, metal=0.9)
-auto('M_CarHead', 'return float3(1.0, 0.92, 0.80) * 70;'); auto('M_CarSign', 'return float3(0.35, 1.0, 0.45) * 5;'); auto('M_CarCabin', 'return float3(1.0, 0.86, 0.62) * 0.7;')
-auto('M_CarTail', 'float slowing = smoothstep(-0.2, -0.35, cos(0.25 * Now + Phase)); return float3(1.0, 0.03, 0.01) * lerp(9, 48, slowing);      // PaceRate in ChaseTraffic.cpp is the same 0.25')
-for side, n in ((1, 'Left'), (2, 'Right')): auto('M_CarSignal' + n, 'return float3(1.0, 0.36, 0.02) * (abs(Signal - %d) < 0.5 ? 55 * step(0.5, frac(Now * 1.4 + Phase)) : 0.15);' % side)
-m = Mat('M_Water', **UP); c = m.code(F3, NOISE + SEEN + "float2 q = W.xy / 260; float2 s = float2(N.cloud(q + Now * 0.35) - N.cloud(q + 7 - Now * 0.28), N.cloud(q + 21 + Now * 0.3) - N.cloud(q + 33 - Now * 0.33)); return normalize(float3(s * 0.35, 1));", Now=m.shared('Now'))
-m.out(c, 'NORMAL'); m.out(m.node('Constant3Vector', constant=unreal.LinearColor(0.004, 0.010, 0.012, 1)), 'BASE_COLOR'); m.out(m.node('Constant', r=0.06), 'ROUGHNESS'); done['water'] = m.done()
-m = Mat('M_Street', **UP); c = m.code(F3, NOISE + SEEN + "Rough = lerp(0.30, 0.06, smoothstep(0.45, 0.6, N.cloud(W.xy / 900))); return lerp(0.02, 0.05, N.cloud(W.xy / 1500)).xxx;", [('Rough', F1)]); m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'ROUGHNESS', 'Rough'); m.out(m.node('Constant3Vector', constant=unreal.LinearColor(0, 0, 1, 1)), 'NORMAL'); done['street'] = m.done()
+	: k == 5 ? float3(0.20, 0.012, 0.010) : k == 6 ? float3(0.01, 0.09, 0.42) : k == 7 ? float3(0.72, 0.42, 0.01) : k == 8 ? float3(0.10, 0.36, 0.06) : float3(0.42, 0.02, 0.02);""", 0.30, 0.25, **COAT)
+for n, c, r, k in (('Gloss', '0.008, 0.008, 0.009', .05, 0), ('Dark', '0.016, 0.016, 0.017', .42, 0), ('Seal', '0.005, 0.005, 0.005', .55, 0), ('Chrome', '0.72, 0.73, 0.74', .07, 1), ('Bucket', '0.05, 0.05, 0.055', .16, .8), ('Plate', '0.010, 0.010, 0.011', .30, 0), ('Ink', '0.75, 0.75, 0.73', .35, 0), ('Disc', '0.34, 0.34, 0.35', .30, 1),
+                   ('Cabin', '0.040, 0.041, 0.044', .75, 0), ('Seat', '0.055, 0.052, 0.050', .60, 0), ('Skin', '0.33, 0.20, 0.13', .50, 0), ('Pole', '0.75, 0.40, 0.015', .25, .2), ('Floor', '0.10, 0.105, 0.115', .45, 0)): auto('M_Car' + n, c, r, k, wet=0.0 if n in ('Cabin', 'Seat', 'Skin', 'Pole', 'Floor', 'Bucket', 'Disc') else 0.6)
+auto('M_CarTyre', '0.014, 0.014, 0.015', .38, turning=True); auto('M_CarRim', '0.50, 0.51, 0.53', .18, 1, turning=True)
+for n, c, g in (('Head', '0.5, 0.5, 0.5', 'float3(1.0, 0.94, 0.86) * 26'), ('Day', '0.5, 0.5, 0.5', 'float3(0.92, 0.96, 1.0) * 16'), ('Tail', '0.10, 0.002, 0.001', 'float3(1.0, 0.03, 0.01) * lerp(8, 55, Braking)'), ('Red', '0.16, 0.003, 0.002', 'float3(1.0, 0.02, 0.005) * lerp(0.15, 1.2, Braking)'), ('Dash', '0.01, 0.01, 0.01', 'float3(0.25, 0.60, 1.0) * 0.5'),
+                ('Sign', '0.2, 0.3, 0.2', 'float3(0.35, 1.0, 0.45) * 5'), ('Led', '0.02, 0.01, 0.0', 'float3(1.0, 0.42, 0.03) * 9'), ('Tube', '0.6, 0.6, 0.6', 'float3(1.0, 0.94, 0.84) * 14')): auto('M_Car' + n, c, 0.12, glow=g, wet=0.0)
+for side, n in ((1, 'Left'), (2, 'Right')): auto('M_CarSignal' + n, '0.35, 0.10, 0.004', 0.12, glow='float3(1.0, 0.36, 0.02) * (abs(Signal - %d) < 0.5 ? 55 * step(0.5, frac(Now * 1.4 + Own * 0.31)) : 0.05)' % side, wet=0.0)
+for n, c in (('Glass', (0.40, 0.45, 0.43)), ('Lens', (0.92, 0.93, 0.93))):
+    m = Mat('M_Car' + n, used_with_instanced_static_meshes=True, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, shading_model=unreal.MaterialShadingModel.MSM_THIN_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    b = m.code(F3, NOISE + SEEN + BEADS + 'return normalize(float3(beads * 0.8, 1));', Uv=m.uv(0)); m.out(b, 'NORMAL'); m.out(m.node('Constant', r=0.03), 'OPACITY'); m.out(m.node('Constant', r=0.5), 'SPECULAR'); m.out(m.node('Constant', r=0.01), 'BASE_COLOR'); m.out(m.node('Constant', r=0.02), 'ROUGHNESS')
+    t = m.node('ThinTranslucentMaterialOutput'); m.link(m.node('Constant3Vector', constant=unreal.LinearColor(*c, 1)), t); done['M_Car' + n] = m.done()
+m = Mat('M_Water', **UP); c = m.code(F3, NOISE + SEEN + "float2 cm = W.xy, q = cm / 240, k = cm / 55; float2 s = float2(N.cloud(q + Now * 0.35) - N.cloud(q + 7 - Now * 0.28), N.cloud(q + 21 + Now * 0.3) - N.cloud(q + 33 - Now * 0.33)) * 0.34 + float2(N.noise(k + Now * 0.9) - 0.5, N.noise(k + 40 - Now * 0.8) - 0.5) * 0.10 * saturate(1 - away / 15000); s += (N.rings(cm, Now, 40) + N.rings(cm + 500, Now, 24)) * 0.20 * saturate(1 - away / 5000); Rough = lerp(0.03, 0.16, saturate(away / 60000)); return normalize(float3(s, 1));", [('Rough', F1)], Now=m.shared('Now'))
+m.out(c, 'NORMAL', 'return'); m.out(m.node('Constant3Vector', constant=unreal.LinearColor(0.004, 0.012, 0.012, 1)), 'BASE_COLOR'); m.out(c, 'ROUGHNESS', 'Rough'); done['water'] = m.done()
+m = Mat('M_Street', **UP); m.out(m.node('Constant3Vector', constant=unreal.LinearColor(0.01, 0.012, 0.012, 1)), 'BASE_COLOR'); m.out(m.node('Constant', r=0.3), 'ROUGHNESS'); done['street'] = m.done()
+m = Mat('M_Nothing', blend_mode=unreal.BlendMode.BLEND_MASKED); m.out(m.node('Constant', r=0), 'OPACITY_MASK'); done['nothing'] = m.done()
 
 # --- storm clouds lit from below by the city --------------------------------------------------------
 m = Mat('M_StormSky', shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_sided=True, is_sky=True); c = m.code(F3, NOISE + """
@@ -226,7 +302,7 @@ m = Mat('M_StormSky', shading_model=unreal.MaterialShadingModel.MSM_UNLIT, two_s
 	float c = N.cloud(q * 1.1 + Now * 0.006), e = N.cloud(q * 2.9 + c * 1.6 - Now * 0.011); float thick = smoothstep(0.25, 0.78, c * 0.65 + e * 0.35);
 	float3 deep = float3(0.006, 0.009, 0.015), glow = float3(0.090, 0.066, 0.052), teal = float3(0.020, 0.032, 0.042);
 	float3 sky = lerp(deep, teal, thick) + glow * thick * exp(-up * 3.2) + float3(0.05, 0.042, 0.038) * exp(-up * 9);
-	float bolt = smoothstep(0.35, 0.8, N.cloud(q * 1.7 + 3)); return sky + float3(0.55, 0.68, 1.0) * Flash * (0.12 + 0.9 * bolt * thick);
+	float bolt = smoothstep(0.35, 0.8, N.cloud(q * 1.7 + 3)); return sky + float3(0.55, 0.68, 1.0) * Flash * (0.12 + 0.9 * bolt * thick) * smoothstep(0.0, 0.2, up);		// the flash sinks into the rain haze before the horizon
 """, View=m.node('CameraVectorWS'), Now=m.shared('Now'), Flash=m.shared('Flash')); m.out(c, 'EMISSIVE_COLOR'); done['sky'] = m.done()
 
 # --- low storm cloud: the towers disappear into it. Followed along each line of sight as a real volume, before translucent things and the lens -------
@@ -242,11 +318,12 @@ c = m.code(F3, "#define CLOUD(at) saturate((Texture3DSampleLevel(Shape, ShapeSam
 	for (int k = 0; k < N; ++k)
 	{
 		float s0 = k / float(N), s = (k + jitter) / N; s = s * s; float len = span * (2 * (k + 0.5) / N) / N; float3 q = cam + dir * (a + span * s); q.xy -= drift;		// closer steps near the viewer
-		float wide = CLOUD(float3(q.xy / 1100, 0.37)), middle = CLOUD(q / float3(340, 340, 270) + float3(0, 0, Now * 0.0016));
+		float wide = CLOUD(float3(q.xy / 1100, 0.37)), middle = lerp(CLOUD(q / float3(340, 340, 270) + float3(0, 0, Now * 0.0016)), 0.45, smoothstep(110, 420, len));		// billows smaller than a step would only turn into streaks
+		float away = smoothstep(700, 2500, a + span * s);				// far off it thins into the sky behind, so it has no edge
 		float high = q.z - (Base + 110 * (0.5 - wide) - 40 * middle);				// a hanging, uneven underside
 		float body = smoothstep(-8, 60, high); if (body <= 0) continue;
-		float fine = CLOUD(q / 95 + float3(Now * 0.002, 0, 0)), lump = saturate((middle * 0.62 + fine * 0.38 - 0.30) * 2.4);
-		float d = Thick * body * (0.18 + 1.5 * lump + 1.2 * smoothstep(50, 150, high));
+		float fine = lerp(CLOUD(q / 95 + float3(Now * 0.002, 0, 0)), 0.45, smoothstep(30, 110, len)), lump = saturate((middle * 0.62 + fine * 0.38 - 0.30) * 2.4);
+		float d = Thick * body * (0.18 + 1.5 * lump + 1.2 * smoothstep(50, 150, high)) * (1 - away) * (1 - away);
 		float lit = exp(-max(high, 0) / 34), bolt = smoothstep(0.42, 0.72, CLOUD(float3(q.xy / 620, 0.8)));
 		float2 tint = float2(CLOUD(float3((q.xy + drift) / 1500, 0.15)), CLOUD(float3((q.xy + drift) / 1300, 0.62)));		// stays over the streets it comes from
 		float3 city = lerp(float3(0.190, 0.138, 0.098), float3(0.070, 0.092, 0.118), smoothstep(0.15, 0.85, tint.x)) + float3(0.034, 0.006, 0.026) * smoothstep(0.55, 0.95, tint.y);		// street light on its underside, from warm to teal
@@ -260,14 +337,15 @@ m.out(c, 'EMISSIVE_COLOR'); done['cloud'] = m.done()
 # --- rain: every drop is placed by the graphics card around the camera ---------------------------------
 CLEAR = dict(blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, two_sided=True, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_NON_DIRECTIONAL)
 m = Mat('M_Rain', **CLEAR); box = m.number('Box', 1750)
-w = m.code(F3, """
+w = m.code(F3, COVER + """
 	float3 seat = float3(At.xy, At2.x), fall = Fall.xyz - float3(0, 0, 350 * At2.y);      // the wind changes, so AChaseWeather adds up how far the rain has gone
 	float3 p = frac(seat + frac((Gone.xyz - float3(0, 0, 350 * At2.y * Now)) / Box) - Eye / Box) - 0.5; p *= Box;
 	float3 rush = fall - EyeSpeed * 0.85; float fast = length(rush); float3 dir = rush / max(fast, 1); float len = clamp(fast * 0.016, 9, 85) * Stretch;
 	float3 side = normalize(cross(dir, normalize(p + 0.01))); float away = length(p); float wide = max(Width, away * 0.00055);
+	float dry = step(COVER(Eye.xy + p.xy), Eye.z + p.z); len *= dry; wide *= dry;		// none under a roof, a deck or a covered walk
 	float3 to = p + dir * (0.5 - Corner.y) * len + side * (Corner.x - 0.5) * wide;
-	return to - float3((Corner.x - 0.5) * 2, 0, (1 - Corner.y) * 2);
-""", Corner=m.uv(0), At=m.uv(1), At2=m.uv(2), Eye=m.shared('Eye'), EyeSpeed=m.shared('EyeSpeed'), Now=m.shared('Now'), Fall=m.shared('RainFall'), Gone=m.shared('RainGone'), Box=box, Stretch=m.number('Stretch', 1), Width=m.number('Width', 0.45))
+	return to - Seat;
+""", Seat=m.node('PreSkinnedPosition'), Corner=m.uv(0), At=m.uv(1), At2=m.uv(2), Eye=m.shared('Eye'), EyeSpeed=m.shared('EyeSpeed'), Now=m.shared('Now'), Fall=m.shared('RainFall'), Gone=m.shared('RainGone'), Cover=cover(m), Box=box, Stretch=m.number('Stretch', 1), Width=m.number('Width', 0.45))
 m.out(w, 'WORLD_POSITION_OFFSET')
 c = m.code(F1, "float d = length(GetTranslatedWorldPosition(Parameters) - ResolvedView.TranslatedWorldCameraOrigin); return (1 - abs(Corner.x * 2 - 1)) * smoothstep(0, 0.3, Corner.y) * smoothstep(1, 0.7, Corner.y) * smoothstep(40, 160, d) * smoothstep(Box * 0.5, Box * 0.36, d) * Strength * (1 + 0.7 * Fall.w);", Corner=m.uv(0), Fall=m.shared('RainFall'), Box=box, Strength=m.number('Strength', 0.85)); m.out(c, 'OPACITY')
 m.out(m.node('Constant3Vector', constant=unreal.LinearColor(0.8, 0.9, 1, 1)), 'BASE_COLOR'); e = m.code(F3, "return float3(0.62, 0.78, 1.0) * 1.2 * Flash;", Flash=m.shared('Flash')); m.out(e, 'EMISSIVE_COLOR'); done['rain'] = m.done()
@@ -276,16 +354,18 @@ MEL.set_material_instance_parent(mi, m.m)
 for k, v in dict(Box=5600, Stretch=1.9, Width=1.3, Strength=0.5).items(): MEL.set_material_instance_scalar_parameter_value(mi, k, v)
 EAL.save_loaded_asset(mi, False)
 
-m = Mat('M_Splash', **CLEAR)      # the little crowns where drops hit a roof
-w = m.code(F3, """
-	float t = Now / 0.30 + At2.x, go = floor(t); t -= go; float2 h = frac(sin(float2(dot(At + go * 0.137, float2(127.1, 311.7)), dot(At + go * 0.311, float2(269.5, 183.3)))) * 43758.5453);
-	const float Box = 2100; float2 p = (frac(h - Eye.xy / Box) - 0.5) * Box, w = p + Eye.xy, rel = w - Mid.xy;
-	float2 local = float2(dot(rel, Size.zw), dot(rel, float2(-Size.w, Size.z))); float ok = step(abs(local.x), Size.x) * step(abs(local.y), Size.y) * step(0, Eye.z - Mid.z);
-	float2 to = normalize(p + 0.01), side = float2(-to.y, to.x); float tall = (5 + 15 * At2.y) * sin(3.14159 * saturate(t * 1.1 + 0.08)) * ok, wide = (4 + 14 * t) * (0.6 + 0.8 * At2.y) * ok;
-	float3 pos = float3(p + side * (Corner.x - 0.5) * wide, Mid.z - Eye.z + (1 - Corner.y) * tall + 0.4);
-	return pos - float3((Corner.x - 0.5) * 2, 0, (1 - Corner.y) * 2);
-""", Corner=m.uv(0), At=m.uv(1), At2=m.uv(2), Eye=m.shared('Eye'), Now=m.shared('Now'), Mid=(m.vector('RoofMiddle', (0, 0, 0, 0)), 'RGBA'), Size=(m.vector('RoofSize', (100, 100, 1, 0)), 'RGBA')); m.out(w, 'WORLD_POSITION_OFFSET')
-c = m.code(F1, "float x = Corner.x * 2 - 1, y = 1 - Corner.y; float base = exp(-pow(y * 5.0, 2)) * exp(-x * x * 5) * 0.8; float crown = 0; for (int k = 0; k < 5; ++k) { float2 h = frac(sin(float2(k * 12.9 + Seed.y * 91, k * 78.2 + Seed.x * 47)) * 43758.5); float2 at = float2((h.x * 2 - 1) * 0.8, 0.15 + 0.75 * h.y); crown += smoothstep(0.16, 0.0, length((float2(x, y) - at) * float2(1, 0.8))); } crown += base; float d = length(GetTranslatedWorldPosition(Parameters) - ResolvedView.TranslatedWorldCameraOrigin); return saturate(crown) * smoothstep(1, 0.75, abs(x)) * smoothstep(1400, 900, d) * 0.5;", Corner=m.uv(0), Seed=m.uv(2)); m.out(c, 'OPACITY')
+m = Mat('M_Splash', **CLEAR)      # where a raindrop hits whatever lies uppermost, seven droplets fly up and fall back as gravity says. Each is drawn as far as it moves while a camera's shutter is open (1/60 s)
+w = m.code(F3, COVER + """
+	const float Life = 0.34, Box = 2100; float t = Now / Life + At2.x, go = floor(t); t = (t - go) * Life; float2 h = frac(sin(float2(dot(At + go * 0.137, float2(127.1, 311.7)), dot(At + go * 0.311, float2(269.5, 183.3)))) * 43758.5453);
+	float2 p = (frac(h - Eye.xy / Box) - 0.5) * Box, w = p + Eye.xy; float top = COVER(w), ok = step(0, Eye.z - top) * step(Eye.z - top, 2500);
+	float3 q = frac(sin(At2.y * float3(127.1, 311.7, 74.7) + go * float3(0.13, 0.31, 0.71)) * 43758.5453); float turn = q.x * 6.2832, up = lerp(0.75, 1.40, q.y), push = lerp(60, 165, q.z * q.z) * (0.75 + 0.5 * h.x);		// cm/s
+	float3 v = float3(float2(cos(turn), sin(turn)) * cos(up), sin(up)) * push; float a = max(t - 0.0167, 0); float3 now = v * t - float3(0, 0, 490 * t * t), was = v * a - float3(0, 0, 490 * a * a); ok *= step(0, now.z);
+	float3 here = float3(p, top - Eye.z + 0.3) + lerp(was, now, Corner.y), way = normalize(now - was + float3(0, 0, 0.001)); float away = length(here); float wide = max(lerp(0.10, 0.26, q.y), away * 0.0005);
+	float3 pos = here + (normalize(cross(way, here)) * (Corner.x - 0.5) + way * (Corner.y - 0.5)) * wide * ok; pos = lerp(float3(p, top - Eye.z - 50), pos, ok);
+	return pos - Seat;
+""", Seat=m.node('PreSkinnedPosition'), Corner=m.uv(0), At=m.uv(1), At2=m.uv(2), Eye=m.shared('Eye'), Now=m.shared('Now'), Cover=cover(m)); m.out(w, 'WORLD_POSITION_OFFSET')
+c = m.code(F1, """float x = Corner.x * 2 - 1, y = Corner.y * 2 - 1; float d = length(GetTranslatedWorldPosition(Parameters) - ResolvedView.TranslatedWorldCameraOrigin); float hang = (Behind / max(Here, 1) - 1) * abs(GetTranslatedWorldPosition(Parameters).z - ResolvedView.TranslatedWorldCameraOrigin.z);
+	return saturate(1 - x * x) * saturate((1 - y * y) * 2) * smoothstep(60, 35, hang) * smoothstep(1050, 700, d) * smoothstep(20, 80, d) * 0.65;		// nothing splashes in the air past an edge""", Corner=m.uv(0), Behind=m.node('SceneDepth'), Here=m.node('PixelDepth')); m.out(c, 'OPACITY')
 m.out(m.node('Constant3Vector', constant=unreal.LinearColor(0.85, 0.92, 1, 1)), 'BASE_COLOR'); e = m.code(F3, "return float3(0.62, 0.78, 1.0) * Flash;", Flash=m.shared('Flash')); m.out(e, 'EMISSIVE_COLOR'); done['splash'] = m.done()
 
 m = Mat('M_Spray', used_with_instanced_static_meshes=True, **CLEAR)      # water thrown up by his feet: separate drops with a little mist
@@ -315,15 +395,30 @@ e = m.code(F3, 'return float3(0.70, 0.82, 1.0) * 6000 * Flash * pow(0.25, Uv.x *
 
 def plain(name, colour, metal, low, high, **use):
     m = Mat(name, **use); c = m.code(F1, NOISE + SEEN + "return lerp(%s, %s, N.cloud(Uv * 3));" % (low, high), Uv=m.uv(0)); m.out(c, 'ROUGHNESS'); m.out(m.node('Constant3Vector', constant=unreal.LinearColor(*colour, 1)), 'BASE_COLOR'); m.out(m.node('Constant', r=metal), 'METALLIC'); done[name] = m.done()
+for n, c, r, k, w in (('Petrol', '0.011, 0.056, 0.078', .205, 0, .6), ('Pearl', '0.73, 0.77, 0.73', .24, 0, .6), ('Flame', '0.94, 0.088, 0.018', .22, 0, .6), ('Honey', '0.99, 0.51, 0.062', .26, 0, .6), ('Rubber', '0.008, 0.011, 0.015', .48, 0, .5), ('Carbon', '0.018, 0.026, 0.034', .418, 0, .5), ('Blade', '0.022, 0.031, 0.041', .52, 0, .4), ('Alloy', '0.45, 0.51, 0.55', .285, 1, .5),
+                      ('Steel', '0.195, 0.231, 0.27', .34, 1, .5), ('Nickel', '0.69, 0.73, 0.76', .17, 1, .4), ('Grip', '0.029, 0.032, 0.033', .71, 0, .3), ('Seat', '0.092, 0.124, 0.139', .56, 0, 0), ('Webbing', '0.26, 0.218, 0.15', .68, 0, 0), ('Hot', '0.38, 0.223, 0.133', .39, 1, .2), ('BlueHeat', '0.139, 0.143, 0.225', .34, 1, .2)): auto('M_Copter' + n, c, r, k, wet=w, **(COAT if n in ('Petrol', 'Pearl', 'Flame') else {}))
+for n, c, g in (('Red', '0.16, 0.003, 0.002', 'float3(1.0, 0.012, 0.003) * 9'), ('Ice', '0.2, 0.3, 0.35', 'float3(0.57, 0.85, 1.0) * 5'), ('Jade', '0.005, 0.2, 0.11', 'float3(0.012, 0.92, 0.51) * 8')): auto('M_Copter' + n, c, 0.17, glow=g, wet=0.0)
 plain('M_HeliPaint', (0.035, 0.040, 0.046), 0.35, 0.10, 0.28); plain('M_HeliDark', (0.018, 0.018, 0.020), 0.5, 0.25, 0.5); plain('M_HeliGlass', (0.006, 0.008, 0.010), 0.0, 0.02, 0.04)
 plain('M_HeroWet', (0.022, 0.022, 0.025), 0.0, 0.16, 0.42, used_with_skeletal_mesh=True); plain('M_GearPaint', (0.36, 0.38, 0.38), 0.0, 0.18, 0.5)
 # --- pieces of a real building (facade_kit.py). Four numbers come with every copy: building, lamp power, lamp warmth, its own ----------
 KIT = dict(used_with_instanced_static_meshes=True, used_with_nanite=True)
 def look(m): return {n: m.node('PerInstanceCustomData', data_index=i, const_default_value=v) for i, (n, v) in enumerate((('House', .3), ('Lamp', 1.0), ('Warm', .5), ('Own', .5)))}
+# The light inside a room, worked out from its six ceiling panels: what each panel sends to this point, plus what the walls hand on. The far windows (M_Glass) show the same amounts, so nothing changes when the real rooms take over.
+ROOM_LIGHT = """
+	float3 at = float3(At.x, abs(At.y), At.z) / 100, up = normalize(Up); up.y *= At.y < 0 ? -1 : 1; float sent = 0;		// metres from the room's front corner
+	for (int k = 0; k < 6; ++k) { float3 to = float3(k % 2 ? 3.6 : 1.2, k < 2 ? 1.1 : k < 4 ? 2.9 : 4.6, 3.0) - at; float far2 = dot(to, to) + 0.12; to /= sqrt(far2); sent += 0.36 * saturate(dot(up, to)) * saturate(to.z) / far2; }
+	float hidden = lerp(0.35, 1.0, smoothstep(0.0, 0.95, at.z)) * lerp(0.75, 1.0, smoothstep(0.0, 0.5, min(at.x, 4.8 - at.x)));		// desks and corners keep light away
+	float3 tint = lerp(float3(0.72, 0.87, 1.0), float3(1.0, 0.70, 0.40), Warm); float3 inside = 26.0 * Lamp * tint * (sent + 0.085) * hidden / 3.14159; inside *= lerp(1, float3(0.62, 0.70, 0.68), smoothstep(11000, 20000, away));		// far off, the pane is left out and its tint goes on here
+"""
 def kit(name, text, metal=0.0, emit=False, **use):
-    m = Mat(name, **dict(KIT, **use)); c = m.code(F3, NOISE + SEEN + 'float3 Glow = 0; ' + text.replace('RETURN', 'Emit = Glow; return'), [('Rough', F1), ('Emit', F3)], Uv=m.uv(0), Now=m.shared('Now'), **look(m))
+    room = name.startswith('M_Room') and name != 'M_RoomLight'; m = Mat(name, **dict(KIT, **use)); more = {}
+    if room:
+        turn = m.node('Transform', transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_INSTANCE); m.link(m.node('VertexNormalWS'), turn)
+        more = dict(At=m.node('LocalPosition', local_origin=unreal.LocalPositionOrigin.INSTANCE), Up=turn)
+    ends = 'float3 skin = %s; Emit = Glow + skin * inside; return skin * (Lamp > 0.01 ? 0.25 : 1.0);' if room else 'Emit = Glow; return %s;'
+    a, b = text.split('RETURN'); c = m.code(F3, NOISE + SEEN + (ROOM_LIGHT if room else '') + 'float3 Glow = 0; ' + a + ends % b.strip().rstrip(';'), [('Rough', F1), ('Emit', F3)], Uv=m.uv(0), Now=m.shared('Now'), **look(m), **more)
     m.out(c, 'BASE_COLOR', 'return'); m.out(c, 'ROUGHNESS', 'Rough'); m.out(m.node('Constant', r=metal), 'METALLIC')
-    if emit: m.out(c, 'EMISSIVE_COLOR', 'Emit')
+    if emit or room: m.out(c, 'EMISSIVE_COLOR', 'Emit')
     done[name] = m.done()
 # --- what lines a Singapore street. Copies bring the same four numbers as the building pieces; people bring the three numbers of AChaseTraffic ---
 SWAY = """float3 at = W; float gust = 0.55 + 0.45 * sin(Now * 0.5 + (at.x + at.y) / 4000) + 1.5 * Fall.w; float t = Now * 2.1 + Own * 40;
@@ -383,10 +478,14 @@ kit('M_RoomColour', 'Rough = 0.55; float h = N.hash(float2(floor(Uv.x * 17), flo
 kit('M_RoomScreen', 'Rough = 0.12; float on = step(0.45, N.hash(float2(floor(Own * 77), 3))) * step(0.01, Lamp); float2 q = Uv * float2(30, 34); float text = step(0.45, frac(q.y)) * step(N.hash(floor(q * float2(0.3, 1))), 0.6); Glow = on * lerp(float3(0.55, 0.75, 1.0), float3(0.95, 0.97, 1.0), Warm) * (0.45 + 0.9 * text); RETURN 0.01;', emit=True)
 kit('M_RoomCloth', 'Rough = 0.9; RETURN (Own < 0.6 ? float3(0.66, 0.64, 0.58) : float3(0.34, 0.35, 0.37)) * (0.9 + 0.1 * N.noise(Uv * 400));', two_sided=True)
 
+# --- traffic lights: every copy knows its own timing (cycle, start, green), and the cars obey the same sums in ChaseTraffic.cpp ----------------
+for n, k, c in (('Red', 0, '1.0, 0.035, 0.01'), ('Amber', 1, '1.0, 0.42, 0.01'), ('Green', 2, '0.02, 1.0, 0.42')):
+    kit('M_Signal' + n, 'float time = fmod(Now - Lamp + House, max(House, 1)); int on = time < Warm ? 2 : time < Warm + 3 ? 1 : 0; float2 q = Uv * 100 / 1.7, f = frac(q) - 0.5; float led = lerp(smoothstep(0.42, 0.15, length(f)), 0.42, saturate(away / 1500)); Rough = 0.15; Glow = float3(%s) * (on == %d ? 55 * led : 0); RETURN 0.02;' % (c, k), emit=True)
+
 # --- window glass: you see through it, and rays bring back what is really in front of it ------------------------------------------------
-m = Mat('M_Pane', blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, shading_model=unreal.MaterialShadingModel.MSM_THIN_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+m = Mat('M_Pane', translucency_pass=unreal.MaterialTranslucencyPass.MTP_BEFORE_DOF, used_with_instanced_static_meshes=True, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, shading_model=unreal.MaterialShadingModel.MSM_THIN_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
 c = m.code(F3, NOISE + SEEN + """
-	float2 cell = floor(Uv); float2 lean = (N.hash2(cell + floor(Id.y * 997 + 0.5)) - 0.5) * 0.010;                // no two panes hang quite straight, so reflections break up
+	Uv = float2(Uv.x * Lamp, (1 - Uv.y) * Warm); float2 cell = floor(Uv); float2 lean = (N.hash2(cell + floor(Own * 997 + 0.5)) - 0.5) * 0.010;                // no two panes hang quite straight, so reflections break up
 	float close = saturate(1 - away / 2600); float2 cm = Uv * float2(200, 360); float2 beads = 0;
 	if (close > 0) for (int k = 0; k < 2; ++k)
 	{
@@ -395,8 +494,8 @@ c = m.code(F3, NOISE + SEEN + """
 	}
 	float2 lane = float2(floor(cm.x / 7), 0); float off = N.hash(lane + 5); float fall = frac(cm.y / 190 + Now * (0.10 + 0.22 * off) + off * 9);  // drops that run down and leave a trail
 	float x = (frac(cm.x / 7) - 0.5) * 7 + sin(cm.y * 0.11 + off * 30) * 1.1; float trail = exp(-x * x * 3) * smoothstep(0.0, 0.02, fall) * smoothstep(0.35, 0.02, fall) * step(0.55, off);
-	beads.x += x * trail * 1.6; Rough = 0.02 + 0.10 * trail * close; return normalize(float3(lean + beads * 0.30 * close, 1));
-""", [('Rough', F1)], Uv=m.uv(0), Id=m.uv(1), Now=m.shared('Now')); m.out(c, 'NORMAL', 'return'); m.out(c, 'ROUGHNESS', 'Rough')
-m.out(m.node('Constant', r=0.02), 'OPACITY'); m.out(m.node('Constant', r=0.6), 'SPECULAR'); m.out(m.node('Constant', r=0.01), 'BASE_COLOR')
-thin = m.node('ThinTranslucentMaterialOutput'); m.link(m.node('Constant3Vector', constant=unreal.LinearColor(0.62, 0.70, 0.68, 1)), thin); done['M_Pane'] = m.done()
+	beads.x += x * trail * 1.6; float gone = smoothstep(11000, 20000, away); Spec = 0.6 * (1 - gone); Solid = 0.02 * (1 - gone); Pass = lerp(float3(0.62, 0.70, 0.68), 1, gone); Rough = 0.02 + 0.10 * trail * close; return normalize(float3(lean + beads * 0.30 * close, 1));
+""", [('Rough', F1), ('Spec', F1), ('Solid', F1), ('Pass', F3)], Uv=m.uv(0), Now=m.shared('Now'), **{k: v for k, v in look(m).items() if k != 'House'}); m.out(c, 'NORMAL', 'return'); m.out(c, 'ROUGHNESS', 'Rough')
+m.out(c, 'OPACITY', 'Solid'); m.out(c, 'SPECULAR', 'Spec'); m.out(m.node('Constant', r=0.01), 'BASE_COLOR')
+thin = m.node('ThinTranslucentMaterialOutput'); m.link(c, thin, '', 'Pass'); done['M_Pane'] = m.done()
 json.dumps(done)

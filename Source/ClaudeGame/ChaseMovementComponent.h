@@ -49,6 +49,8 @@ public:
 	const FVector& GetWallNormal() const { return WallNormal; }
 	/** Share of the wall-run still left, 1 to 0. */
 	float GetWallGripLeft() const;
+	/** He landed fast with no direction held and is sliding to a stop. */
+	bool IsLandSliding() const { return SlideBrake > 0.f; }
 	/** Where he is on the swing: -1 far behind the hook, 0 under it, 1 far in front. */
 	float GetSwingPhase() const;
 

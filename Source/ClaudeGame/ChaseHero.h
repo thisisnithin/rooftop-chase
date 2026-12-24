@@ -8,6 +8,10 @@ class AChaseHookPoint;
 class UAnimSequence;
 class UCameraComponent;
 class UChaseMovementComponent;
+class UChaseCoat;
+class UChaseCoatShape;
+class UGroomAsset;
+class UGroomComponent;
 class UChaseMoveTuning;
 class UInputAction;
 class UInputMappingContext;
@@ -18,6 +22,7 @@ class UStaticMesh;
 struct FInputActionValue;
 
 DECLARE_MULTICAST_DELEGATE(FOnHeroRestart);
+DECLARE_DELEGATE_RetVal(bool, FRestartInstead);
 
 UENUM()
 enum class EHeroPose : uint8
@@ -88,11 +93,14 @@ public:
 
 	/** He went back to the very start. */
 	FOnHeroRestart OnRestart;
+	/** Asked first when the restart button is pressed. True means it has been dealt with. */
+	FRestartInstead RestartInstead;
 
 	FVector GetGrappleTarget() const;
 	const UChaseMovementComponent* GetChaseMovement() const { return ChaseMovement; }
 
 protected:
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Chase")
@@ -127,6 +135,32 @@ protected:
 	/** Soft see-through material for the dust at his feet. */
 	UPROPERTY(EditDefaultsOnly, Category = "Chase")
 	TObjectPtr<UMaterialInterface> DustMaterial;
+	/** The loose half of his coat. Made by Tools/make_hero.py. */
+	UPROPERTY(EditAnywhere, Category = "Hero")
+	TObjectPtr<UChaseCoatShape> CoatShape;
+	/** Real hair strands, and how far they move from the standard head to sit on his. Set by Tools/make_hero.py. */
+	UPROPERTY(EditAnywhere, Category = "Hero")
+	TObjectPtr<UGroomAsset> HairGroom;
+	UPROPERTY(EditAnywhere, Category = "Hero")
+	TObjectPtr<UMaterialInterface> HairMaterial;
+	UPROPERTY(EditAnywhere, Category = "Hero", meta = (Units = "cm"))
+	FVector HairOffset = FVector::ZeroVector;
+
+	/** How strongly moving air carries his hair, 0 to 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0, ClampMax = 1))
+	float HairAirDrag = 0.015f;
+
+	/** How hard his hair is to bend, in GPa. Wet hair is limp. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0))
+	float HairStiffness = 0.1f;
+
+	/** How much of his own speed his hair feels, 0 to 1. Soaked locks shelter each other, so well under 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0, ClampMax = 1))
+	float HairSpeedShare = 0.4f;
+
+	/** The most of his speed his hair ever feels, in cm/s, so a hard landing swings it instead of slamming it flat. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0))
+	float HairTopSpeed = 600.f;
 
 private:
 	void Move(const FInputActionValue& Value);
@@ -163,6 +197,10 @@ private:
 	void BlastWater(const FVector& Sole, float Power);
 	/** Water that came up with him streams off his legs. */
 	void ShedWater(float DeltaSeconds);
+	/** While he slides to a stop his toes push the water ahead of them and out to both sides. */
+	void PlowWater(float DeltaSeconds);
+	/** In the river or the sea: a big splash, then back to where he last stood. */
+	void UpdateSoaking(float DeltaSeconds);
 	void PlayPose(EHeroPose NewPose, float Rate);
 	float GetAirRunStart(const UAnimSequence* Sequence) const;
 	void BuildInput();
@@ -177,6 +215,10 @@ private:
 	TObjectPtr<UInstancedStaticMeshComponent> Debris;
 	UPROPERTY(VisibleAnywhere, Category = "Chase")
 	TObjectPtr<UInstancedStaticMeshComponent> Dust;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hero", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UChaseCoat> Coat;
+	UPROPERTY(VisibleAnywhere, Category = "Hero")
+	TObjectPtr<UGroomComponent> Hair;
 	UPROPERTY(Transient)
 	TObjectPtr<UChaseMovementComponent> ChaseMovement;
 
@@ -225,6 +267,14 @@ private:
 	float ShedOwed = 0.f;		// part of a drop left over from the last frame
 	TWeakObjectPtr<class AChaseWeather> Weather;	// only on a level with rain
 	bool bFootDown[2] = {true, true};
+	bool bPlowing = false;
+	FVector PlowFrom[2];		// where each foot began to slide
+	FVector PlowLast[2];
+	float PlowOwed = 0.f;		// part of a drop left over from the last frame
+	FTransform DryPlace;		// where he last stood safely
+	FTransform DryPlaceNext;
+	float DryAge = 0.f;
+	float SoakTime = -1.f;		// s since he fell in the water, or below 0
 
 	FTransform StartTransform;
 	TWeakObjectPtr<AChaseHookPoint> HookTarget;

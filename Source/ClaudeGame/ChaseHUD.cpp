@@ -62,6 +62,16 @@ void AChaseHUD::DrawChase(const AChaseRoute& Route, float Size)
 	{
 		return;
 	}
+	if (State == EChaseState::Lost)
+	{
+		const float Shown = 1.f - FMath::Clamp(Route.GetLostTime() - 2.5f, 0.f, 1.f);
+		if (Shown > 0.f)
+		{
+			DrawLabel(Route.GetFailText(), MidX, Canvas->ClipY * 0.2f, 4.5f * Size, FLinearColor(1.f, 0.25f, 0.2f, Shown), true);
+		}
+		DrawLabel(TEXT("The city is yours.    R  -  back to the chase"), MidX, Canvas->ClipY * 0.9f, 1.9f * Size, FLinearColor(1.f, 1.f, 1.f, 0.8f), true);
+		return;
+	}
 	DrawHelicopterMark(Route, Size);
 
 	// How close he is: full right behind them, empty when they are about to get away.
@@ -85,10 +95,6 @@ void AChaseHUD::DrawChase(const AChaseRoute& Route, float Size)
 	if (Dark > 0.f)
 	{
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, Dark), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
-	}
-	if (State == EChaseState::Failed)
-	{
-		DrawLabel(Route.GetFailText(), MidX, Canvas->ClipY * 0.4f, 4.5f * Size, FLinearColor(1.f, 0.25f, 0.2f), true);
 	}
 }
 

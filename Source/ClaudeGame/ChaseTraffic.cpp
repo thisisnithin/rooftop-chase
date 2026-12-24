@@ -1,99 +1,173 @@
 #include "ChaseTraffic.h"
+#include "Algo/BinarySearch.h"
 #include "Async/ParallelFor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "ClaudeGame.h"
+#include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 
 namespace
 {
-	// Slowing down and speeding up. M_CarTail works out the brake lights from the same two numbers, so keep them the same there.
-	constexpr float PaceRate = 0.25f;			// radians per second
-	constexpr float AxleReach = 135.f;			// cm from the middle of a car to its axles, which stay on the lane
+	// How people drive: the Intelligent Driver Model (Treiber, Hennecke and Helbing, 2000).
+	constexpr float PushMax = 170.f;			// cm/s2 a driver speeds up
+	constexpr float BrakeEasy = 220.f;			// cm/s2 of a calm stop
+	constexpr float BrakeHard = 900.f;
+	constexpr float KeepTime = 1.25f;			// s to the car ahead
+	constexpr float KeepGap = 190.f;			// cm between bumpers when standing
+	constexpr float LookAhead = 9000.f;			// cm
+	constexpr float Amber = 3.f;				// s, the same as in M_SignalLamp
+	constexpr float BlinkFrom = 4500.f;			// cm before a turn that the indicator goes on
+	constexpr float TurnAngle = 35.f;			// degrees that count as a turn
+	constexpr float NoGap = 1.e6f;
+	constexpr float HeroWide = 170.f;			// cm to either side of a car's path in which he is in the way
+	constexpr float LongestStep = 0.05f;		// s
+	constexpr float WheelReach = 9000.f;		// cm; wheels further away are not seen to turn
+	constexpr float GlassReach = 13000.f;		// cm; past it a dark opening looks the same as glass
+	constexpr int32 LookData = 4;				// paint, braking, indicator, cm rolled
+
 	constexpr int32 LitCars = 36;
 	constexpr float LitReach = 16000.f;			// cm from the camera
 	constexpr float LitFade = 4000.f;			// cm over which the lights fade in, so they never pop
 	constexpr float KeepLit = 0.8f;				// a car that has lights counts as this much nearer, so they do not jump about
 	constexpr float BeamReach = 3800.f;			// cm
 	constexpr float BeamDip = 4.f;				// degrees below level, as dipped headlights are
+	constexpr int32 SolidCars = 20;
+	constexpr float SolidReach = 5000.f;		// cm from the hero
+	constexpr float HideFrom = 15000.f;			// cm; a car that leaves the map comes back in at least this far from the camera
 }
 
 AChaseTraffic::AChaseTraffic()
 {
 	PrimaryActorTick.bCanEverTick = true;		// the cars drive
+	PrimaryActorTick.TickGroup = TG_PrePhysics;
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 }
 
-int32 AChaseTraffic::AddModel(UStaticMesh* Mesh, FVector HeadLamp, FVector TailLamp)
+int32 AChaseTraffic::AddModel(UStaticMesh* Mesh, UStaticMesh* Glass, FVector HeadLamp, FVector TailLamp, FVector Size, float Axle, float Bonnet)
 {
 	FChaseCarModel& Model = Models.AddDefaulted_GetRef();
 	Model.Mesh = Mesh;
+	Model.Glass = Glass;
 	Model.HeadLamp = HeadLamp;
 	Model.TailLamp = TailLamp;
+	Model.Size = Size;
+	Model.Axle = Axle;
+	Model.Bonnet = Bonnet;
 	return Models.Num() - 1;
 }
 
-int32 AChaseTraffic::AddLane(const TArray<FVector>& Points, float Speed, float Phase, float Sway)
+int32 AChaseTraffic::AddLane(const TArray<FVector>& Points, float Speed, const TArray<int32>& Next, const TArray<float>& Odds, int32 Light)
 {
 	FChaseLane& Lane = Lanes.AddDefaulted_GetRef();
 	Lane.Points = Points;
 	Lane.Speed = Speed;
-	Lane.Phase = Phase;
-	Lane.Sway = Sway;
+	Lane.Next = Next;
+	Lane.Odds = Odds;
+	Lane.Light = Light;
 	return Lanes.Num() - 1;
 }
 
-void AChaseTraffic::AddCar(int32 Model, int32 Lane, float Start, float Paint, float Signal)
+int32 AChaseTraffic::AddLight(float Cycle, float Start, float Green)
+{
+	FChaseLight& Light = Lights.AddDefaulted_GetRef();
+	Light.Cycle = Cycle;
+	Light.Start = Start;
+	Light.Green = Green;
+	return Lights.Num() - 1;
+}
+
+void AChaseTraffic::AddCar(int32 Model, int32 Lane, float At, float Paint)
 {
 	FChaseCar& Car = Cars.AddDefaulted_GetRef();
 	Car.Model = Model;
 	Car.Lane = Lane;
-	Car.Start = Start;
+	Car.At = At;
 	Car.Paint = Paint;
-	Car.Signal = Signal;
 }
 
 void AChaseTraffic::BeginPlay()
 {
 	Super::BeginPlay();
-	for (FChaseLane& Lane : Lanes)
+	int32 Broken = 0;
+	for (int32 Index = 0; Index < Lanes.Num(); ++Index)
 	{
-		float Far = 0.f;
-		for (int32 Index = 0; Index < Lane.Points.Num(); ++Index)
+		FChaseLane& Lane = Lanes[Index];
+		if (Lane.Points.Num() < 2 || Lane.Next.Num() != Lane.Odds.Num() || Lane.Next.ContainsByPredicate([this](int32 Next) { return !Lanes.IsValidIndex(Next); }))
 		{
-			Far += Index ? FVector::Dist(Lane.Points[Index - 1], Lane.Points[Index]) : 0.f;
-			Lane.Along.Add(Far);
+			++Broken;
+			Lane.Points = { FVector::ZeroVector, FVector(1.0, 0.0, 0.0) };
+			Lane.Next.Reset();
+			Lane.Odds.Reset();
+		}
+		for (int32 Point = 0; Point < Lane.Points.Num(); ++Point)
+		{
+			Lane.Long += Point ? FVector::Dist(Lane.Points[Point - 1], Lane.Points[Point]) : 0.f;
+			Lane.Along.Add(Lane.Long);
+		}
+		for (const int32 Next : Lane.Next)
+		{
+			Lanes[Next].Before.Add(Index);
+		}
+		if (!Lights.IsValidIndex(Lane.Light))
+		{
+			Lane.Light = INDEX_NONE;
+		}
+		const float From = (Lane.Points[1] - Lane.Points[0]).Rotation().Yaw;
+		Lane.Turn = FMath::FindDeltaAngleDegrees(From, (Lane.Points.Last() - Lane.Points.Last(1)).Rotation().Yaw);
+	}
+	for (int32 Index = 0; Index < Lanes.Num(); ++Index)
+	{
+		if (Lanes[Index].Before.IsEmpty() && !Lanes[Index].Next.IsEmpty())
+		{
+			Entries.Add(Index);
 		}
 	}
-	const int32 Asked = Cars.RemoveAll([this](const FChaseCar& Car)
+	const int32 Lost = Cars.RemoveAll([this](const FChaseCar& Car) { return !Models.IsValidIndex(Car.Model) || !Models[Car.Model].Mesh || !Lanes.IsValidIndex(Car.Lane); });
+	if (Broken > 0 || Lost > 0 || Cars.IsEmpty() || Entries.IsEmpty())
 	{
-		return !Models.IsValidIndex(Car.Model) || !Models[Car.Model].Mesh || !Lanes.IsValidIndex(Car.Lane) || Lanes[Car.Lane].Points.Num() < 2;
-	});
-	if (Asked > 0 || Cars.IsEmpty())
-	{
-		UE_LOG(LogChase, Error, TEXT("%s: %d cars have no model or no lane, %d are left."), *GetName(), Asked, Cars.Num());
+		UE_LOG(LogChase, Error, TEXT("%s: %d lanes are broken, %d cars have no model or lane, %d cars and %d ways in are left."), *GetName(), Broken, Lost, Cars.Num(), Entries.Num());
 	}
 	for (FChaseCarModel& Model : Models)
 	{
-		UInstancedStaticMeshComponent* Copy = NewObject<UInstancedStaticMeshComponent>(this);
-		Copy->SetMobility(EComponentMobility::Movable);
-		Copy->SetStaticMesh(Model.Mesh);
-		Copy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Copy->SetNumCustomDataFloats(3);
-		Copy->SetupAttachment(RootComponent);
-		Copy->RegisterComponent();
-		Copies.Add(Copy);
+		auto MakeCopies = [this](UStaticMesh* Mesh)
+		{
+			UInstancedStaticMeshComponent* Copy = NewObject<UInstancedStaticMeshComponent>(this);
+			Copy->SetMobility(EComponentMobility::Movable);
+			Copy->SetStaticMesh(Mesh);
+			Copy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Copy->SetNumCustomDataFloats(LookData);
+			Copy->SetupAttachment(RootComponent);
+			return Copy;
+		};
+		UInstancedStaticMeshComponent* Body = MakeCopies(Model.Mesh);
+		Body->SetWorldPositionOffsetDisableDistance(WheelReach);
+		Body->RegisterComponent();
+		Copies.Add(Body);
+		UInstancedStaticMeshComponent* Glass = MakeCopies(Model.Glass);
+		Glass->SetCastShadow(false);
+		Glass->bVisibleInRayTracing = false;
+		Glass->SetCullDistances(GlassReach * 0.8f, GlassReach);
+		Glass->RegisterComponent();
+		Windows.Add(Glass);
 	}
-	for (FChaseCar& Car : Cars)
+	Cars.Sort([](const FChaseCar& A, const FChaseCar& B) { return A.Lane != B.Lane ? A.Lane < B.Lane : A.At > B.At; });
+	for (int32 Index = 0; Index < Cars.Num(); ++Index)
 	{
+		FChaseCar& Car = Cars[Index];
 		Car.Copy = Copies[Car.Model]->AddInstance(FTransform::Identity, true);
+		Windows[Car.Model]->AddInstance(FTransform::Identity, true);
 		Models[Car.Model].Places.Add(FTransform::Identity);
-		Copies[Car.Model]->SetCustomDataValue(Car.Copy, 0, Car.Paint);
-		Copies[Car.Model]->SetCustomDataValue(Car.Copy, 1, Lanes[Car.Lane].Phase);
-		Copies[Car.Model]->SetCustomDataValue(Car.Copy, 2, Car.Signal);
+		Models[Car.Model].Data.AddZeroed(LookData);
+		Lanes[Car.Lane].Queue.Add(Index);
+		Car.Haste = FMath::FRandRange(0.88f, 1.08f);
+		Car.Speed = Lanes[Car.Lane].Speed * 0.6f;
+		ChooseNext(Car);
 	}
+	Pushes.SetNumZeroed(Cars.Num());
 	for (int32 Index = 0; Index < LitCars; ++Index)
 	{
 		for (int32 Side = 0; Side < 2; ++Side)
@@ -107,7 +181,7 @@ void AChaseTraffic::BeginPlay()
 			Head->SetInnerConeAngle(9.f);
 			Head->SetOuterConeAngle(34.f);
 			Head->SetSourceRadius(6.f);
-			Head->SetVolumetricScatteringIntensity(0.6f);
+			Head->SetVolumetricScatteringIntensity(0.12f);		// rain is thinner than fog: a beam shows, but never as a white wall
 			Head->SetVisibility(false);
 			Head->RegisterComponent();
 			HeadLights.Add(Head);
@@ -124,52 +198,357 @@ void AChaseTraffic::BeginPlay()
 		TailLights.Add(Tail);
 		Lit.Add(INDEX_NONE);
 	}
+	for (int32 Index = 0; Index < SolidCars; ++Index)
+	{
+		for (int32 Part = 0; Part < 2; ++Part)
+		{
+			UBoxComponent* Box = NewObject<UBoxComponent>(this);
+			Box->SetMobility(EComponentMobility::Movable);
+			Box->SetupAttachment(RootComponent);
+			Box->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+			Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Box->SetGenerateOverlapEvents(false);
+			Box->RegisterComponent();
+			Solids.Add(Box);
+		}
+		Hard.Add(INDEX_NONE);
+	}
 }
 
 void AChaseTraffic::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	Drive(FMath::Min(DeltaSeconds, LongestStep));
 	PlaceCars();
 	PlaceLights();
+	PlaceSolids();
 }
 
-FVector AChaseTraffic::PointOn(const FChaseLane& Lane, float Distance, int32& Point)
+// --- Driving -----------------------------------------------------------------
+
+bool AChaseTraffic::IsGreen(int32 Light, float& SecondsSinceRed) const
 {
-	const int32 Last = Lane.Points.Num() - 2;
-	Point = FMath::Clamp(Point, 0, Last);
-	if (Distance < Lane.Along[Point])
+	const FChaseLight& Lamp = Lights[Light];
+	const float Time = FMath::Fmod(GetWorld()->GetTimeSeconds() - Lamp.Start + Lamp.Cycle, Lamp.Cycle);
+	SecondsSinceRed = Time - Lamp.Green;
+	return Time < Lamp.Green;
+}
+
+void AChaseTraffic::ChooseNext(FChaseCar& Car)
+{
+	const FChaseLane& Lane = Lanes[Car.Lane];
+	float All = 0.f;
+	for (const float Odd : Lane.Odds)
 	{
-		Point = 0;
+		All += Odd;
 	}
-	while (Point < Last && Distance > Lane.Along[Point + 1])
+	float Draw = FMath::FRand() * All;
+	Car.Choice = 0;
+	for (int32 Index = 0; Index < Lane.Odds.Num(); ++Index)
 	{
-		++Point;
+		Draw -= Lane.Odds[Index];
+		if (Draw <= 0.f)
+		{
+			Car.Choice = Index;
+			break;
+		}
 	}
+}
+
+float AChaseTraffic::GetPush(const FChaseCar& Car, int32 Index, const FVector& HeroFeet, bool bHero) const
+{
+	const FChaseLane& Lane = Lanes[Car.Lane];
+	const float Half = Models[Car.Model].Size.X;
+	float Wanted = Lane.Speed * Car.Haste;
+	float Gap = NoGap;
+	float Closing = 0.f;
+	auto Behind = [&](float NewGap, float LeadSpeed)
+	{
+		if (NewGap < Gap)
+		{
+			Gap = NewGap;
+			Closing = Car.Speed - LeadSpeed;
+		}
+	};
+	const int32 Rank = Lane.Queue.Find(Index);
+	float Left = Lane.Long - Car.At;			// cm to the end of the lanes looked at so far
+	if (Rank > 0)
+	{
+		const FChaseCar& Lead = Cars[Lane.Queue[Rank - 1]];
+		Behind(Lead.At - Car.At - Half - Models[Lead.Model].Size.X, Lead.Speed);
+	}
+	else
+	{
+		const float ToLine = Left - Half;
+		if (Lane.Light != INDEX_NONE && ToLine > -60.f)
+		{
+			float SinceRed = 0.f;
+			const bool bGreen = IsGreen(Lane.Light, SinceRed);
+			const bool bCannotStop = SinceRed < Amber && FMath::Square(Car.Speed) / (2.f * BrakeEasy * 1.6f) > ToLine;
+			bool bFull = false;
+			if (bGreen && !Lane.Next.IsEmpty())
+			{
+				// Do not drive into a junction that cannot be left again.
+				const FChaseLane& Over = Lanes[Lane.Next[Car.Choice]];
+				if (!Over.Next.IsEmpty())
+				{
+					const FChaseLane& Out = Lanes[Over.Next[0]];
+					float Room = Out.Long;
+					if (!Out.Queue.IsEmpty())
+					{
+						const FChaseCar& Rear = Cars[Out.Queue.Last()];
+						Room = Rear.Speed > 250.f ? NoGap : Rear.At - Models[Rear.Model].Size.X;
+					}
+					for (const int32 Other : Over.Queue)
+					{
+						Room -= 2.f * Models[Cars[Other].Model].Size.X + KeepGap;
+					}
+					bFull = Room < 2.f * Half + KeepGap;
+				}
+			}
+			if (!bCannotStop && (!bGreen || bFull))
+			{
+				Behind(ToLine + KeepGap * 0.6f, 0.f);
+			}
+		}
+		// Cars further on, and cars from other lanes that will be in front of it where the lanes join.
+		int32 Here = Car.Lane;
+		int32 Choice = Car.Choice;
+		for (int32 Step = 0; Step < 4 && Left < LookAhead && Lanes[Here].Next.IsValidIndex(Choice); ++Step)
+		{
+			const int32 To = Lanes[Here].Next[Choice];
+			Wanted = FMath::Min(Wanted, FMath::Sqrt(FMath::Square(Lanes[To].Speed * Car.Haste) + 2.f * BrakeEasy * 0.6f * FMath::Max(0.f, Left)));
+			for (const int32 Other : Lanes[To].Before)
+			{
+				if (Other != Here && !Lanes[Other].Queue.IsEmpty())
+				{
+					const FChaseCar& Rival = Cars[Lanes[Other].Queue[0]];
+					const float RivalLeft = Lanes[Other].Long - Rival.At;
+					const bool bComing = Lanes[Other].Light == INDEX_NONE && Lanes[Other].Next[Rival.Choice] == To;
+					if (bComing && RivalLeft < 2500.f && (RivalLeft < Left || (RivalLeft == Left && Lanes[Other].Queue[0] < Index)))
+					{
+						Behind(FMath::Max(Left - RivalLeft - Half - Models[Rival.Model].Size.X, 20.f), Rival.Speed);
+					}
+				}
+			}
+			if (!Lanes[To].Queue.IsEmpty())
+			{
+				const FChaseCar& Lead = Cars[Lanes[To].Queue.Last()];
+				Behind(Left + Lead.At - Half - Models[Lead.Model].Size.X, Lead.Speed);
+				break;
+			}
+			Left += Lanes[To].Long;
+			Here = To;
+			Choice = 0;
+		}
+	}
+	if (bHero)
+	{
+		const FVector Local = Car.Place.InverseTransformPositionNoScale(HeroFeet);
+		if (Local.X > Half * 0.5f && Local.X < 4500.f && FMath::Abs(Local.Y) < HeroWide && FMath::Abs(Local.Z) < 150.f)
+		{
+			Behind(FMath::Max(Local.X - Half - 80.f, 1.f), 0.f);
+		}
+	}
+	const float Close = FMath::Max(KeepGap + Car.Speed * KeepTime + Car.Speed * Closing / (2.f * FMath::Sqrt(PushMax * BrakeEasy)), KeepGap * 0.5f);
+	const float Push = PushMax * (1.f - FMath::Pow(Car.Speed / FMath::Max(Wanted, 1.f), 4.f) - FMath::Square(Close / FMath::Max(Gap, 5.f)));
+	return FMath::Clamp(Push, -BrakeHard, PushMax);
+}
+
+void AChaseTraffic::EnterLane(int32 Index, int32 Lane, float At)
+{
+	FChaseCar& Car = Cars[Index];
+	Lanes[Car.Lane].Queue.Remove(Index);
+	Car.Last = Car.Lane;
+	Car.Lane = Lane;
+	Car.At = At;
+	int32 Rank = Lanes[Lane].Queue.Num();
+	while (Rank > 0 && Cars[Lanes[Lane].Queue[Rank - 1]].At < At)
+	{
+		--Rank;
+	}
+	Lanes[Lane].Queue.Insert(Index, Rank);
+	ChooseNext(Car);
+}
+
+void AChaseTraffic::Drive(float DeltaSeconds)
+{
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	const APawn* Hero = Player ? Player->GetPawn() : nullptr;
+	const FVector Feet = Hero ? Hero->GetActorLocation() - FVector(0.0, 0.0, 92.0) : FVector::ZeroVector;
+	const FVector Eye = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	ParallelFor(Cars.Num(), [this, &Feet, Hero](int32 Index)
+	{
+		const FChaseCar& Car = Cars[Index];
+		Pushes[Index] = GetPush(Car, Index, Feet, Hero && FVector::DistSquared(Car.Place.GetLocation(), Feet) < FMath::Square(5000.f));
+	});
+	for (int32 Index = 0; Index < Cars.Num(); ++Index)
+	{
+		FChaseCar& Car = Cars[Index];
+		Car.bTeleported = false;
+		Car.Speed = FMath::Max(0.f, Car.Speed + Pushes[Index] * DeltaSeconds);
+		Car.Braking = FMath::FInterpConstantTo(Car.Braking, Pushes[Index] < -60.f || Car.Speed < 15.f ? 1.f : 0.f, DeltaSeconds, 8.f);
+		Car.At += Car.Speed * DeltaSeconds;
+		Car.Rolled += Car.Speed * DeltaSeconds;
+		const FChaseLane& Lane = Lanes[Car.Lane];
+		if (Car.At <= Lane.Long)
+		{
+			continue;
+		}
+		if (!Lane.Next.IsEmpty())
+		{
+			EnterLane(Index, Lane.Next[Car.Choice], Car.At - Lane.Long);
+			continue;
+		}
+		// The road leaves the map here. It comes in again somewhere out of sight.
+		Car.At = Lane.Long;
+		Car.Speed = 0.f;
+		const int32 Entry = Entries.IsEmpty() ? INDEX_NONE : Entries[FMath::RandRange(0, Entries.Num() - 1)];
+		if (Entry != INDEX_NONE && FVector::DistSquared(Lanes[Entry].Points[0], Eye) > FMath::Square(HideFrom)
+			&& (Lanes[Entry].Queue.IsEmpty() || Cars[Lanes[Entry].Queue.Last()].At > 1800.f))
+		{
+			EnterLane(Index, Entry, 0.f);
+			Car.Last = INDEX_NONE;
+			Car.Speed = Lanes[Entry].Speed * 0.7f;
+			Car.bTeleported = true;
+		}
+	}
+}
+
+FVector AChaseTraffic::CountTrouble() const
+{
+	FVector Found(0.0, 0.0, Cars.Num());
+	for (int32 A = 0; A < Cars.Num(); ++A)
+	{
+		Found.Y += Cars[A].Speed < 15.f ? 1.0 : 0.0;
+		const FVector Size = Models[Cars[A].Model].Size;
+		for (int32 B = 0; B < Cars.Num(); ++B)
+		{
+			const FVector Local = Cars[A].Place.InverseTransformPositionNoScale(Cars[B].Place.GetLocation());
+			if (A != B && FMath::Abs(Local.X) < Size.X && FMath::Abs(Local.Y) < Size.Y && FMath::Abs(Local.Z) < 200.0)
+			{
+				Found.X += 1.0;
+				break;
+			}
+		}
+	}
+	return Found;
+}
+
+// --- Showing them ------------------------------------------------------------
+
+FVector AChaseTraffic::PointOn(const FChaseLane& Lane, float Distance)
+{
+	const int32 Point = FMath::Clamp(Algo::UpperBound(Lane.Along, Distance) - 1, 0, Lane.Points.Num() - 2);
 	const float Long = FMath::Max(1.f, Lane.Along[Point + 1] - Lane.Along[Point]);
-	return FMath::Lerp(Lane.Points[Point], Lane.Points[Point + 1], FMath::Clamp((Distance - Lane.Along[Point]) / Long, 0.f, 1.f));
+	return Lane.Points[Point] + (Lane.Points[Point + 1] - Lane.Points[Point]) * ((Distance - Lane.Along[Point]) / Long);
+}
+
+FVector AChaseTraffic::PointAt(const FChaseCar& Car, float At) const
+{
+	const FChaseLane& Lane = Lanes[Car.Lane];
+	if (At < 0.f && Lanes.IsValidIndex(Car.Last))
+	{
+		return PointOn(Lanes[Car.Last], Lanes[Car.Last].Long + At);
+	}
+	if (At > Lane.Long && Lane.Next.IsValidIndex(Car.Choice))
+	{
+		return PointOn(Lanes[Lane.Next[Car.Choice]], At - Lane.Long);
+	}
+	return PointOn(Lane, At);
 }
 
 void AChaseTraffic::PlaceCars()
 {
-	const float Now = GetWorld()->GetTimeSeconds();
-	ParallelFor(Cars.Num(), [this, Now](int32 Index)
+	ParallelFor(Cars.Num(), [this](int32 Index)
 	{
 		FChaseCar& Car = Cars[Index];
-		const FChaseLane& Lane = Lanes[Car.Lane];
-		const float Gone = Lane.Speed * (Now - Lane.Sway / PaceRate * (FMath::Cos(PaceRate * Now + Lane.Phase) - FMath::Cos(Lane.Phase)));
-		const float Usable = FMath::Max(1.f, Lane.Along.Last() - 2.f * AxleReach);
-		const float Middle = AxleReach + FMath::Fmod(Car.Start + Gone, Usable);
-		const FVector Back = PointOn(Lane, Middle - AxleReach, Car.Point);
-		int32 Ahead = Car.Point;
-		const FVector Front = PointOn(Lane, Middle + AxleReach, Ahead);
+		FChaseCarModel& Model = Models[Car.Model];
+		const FVector Back = PointAt(Car, Car.At - Model.Axle);
+		const FVector Front = PointAt(Car, Car.At + Model.Axle);
 		Car.Place = FTransform((Front - Back).Rotation(), (Front + Back) * 0.5f);
-		Models[Car.Model].Places[Car.Copy] = Car.Place;
+		Model.Places[Car.Copy] = Car.Place;
+		float* Look = &Model.Data[Car.Copy * LookData];
+		Look[0] = Car.Paint;
+		Look[1] = Car.Braking;
+		const FChaseLane& Lane = Lanes[Car.Lane];
+		float Turn = Lane.Next.IsValidIndex(Car.Choice) && Lane.Long - Car.At < BlinkFrom ? Lanes[Lane.Next[Car.Choice]].Turn : 0.f;
+		Turn = FMath::Abs(Lane.Turn) > TurnAngle && Lane.Long < 6000.f ? Lane.Turn : Turn;
+		Look[2] = Turn < -TurnAngle ? 1.f : Turn > TurnAngle ? 2.f : 0.f;
+		Look[3] = FMath::Fmod(Car.Rolled, 100000.f);
 	});
 	for (int32 Index = 0; Index < Models.Num(); ++Index)
 	{
-		if (Models[Index].Places.Num() > 0)
+		FChaseCarModel& Model = Models[Index];
+		for (UInstancedStaticMeshComponent* Part : { Copies[Index].Get(), Windows[Index].Get() })
 		{
-			Copies[Index]->BatchUpdateInstancesTransforms(0, Models[Index].Places, true, true, false);
+			for (int32 Copy = 0; Copy < Model.Places.Num(); ++Copy)
+			{
+				Part->SetCustomData(Copy, MakeArrayView(&Model.Data[Copy * LookData], LookData), false);
+			}
+			if (Model.Places.Num() > 0)
+			{
+				Part->BatchUpdateInstancesTransforms(0, Model.Places, true, true, false);
+			}
+		}
+	}
+}
+
+void AChaseTraffic::PlaceSolids()
+{
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	const APawn* Hero = Player ? Player->GetPawn() : nullptr;
+	if (!Hero)
+	{
+		return;
+	}
+	const FVector At = Hero->GetActorLocation();
+	TArray<TPair<float, int32>, TInlineAllocator<256>> Near;
+	for (int32 Index = 0; Index < Cars.Num(); ++Index)
+	{
+		const float Away = FVector::DistSquared(At, Cars[Index].Place.GetLocation());
+		if (Away < FMath::Square(SolidReach))
+		{
+			Near.Emplace(Hard.Contains(Index) ? Away * KeepLit : Away, Index);
+		}
+	}
+	Near.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key < B.Key; });
+	Near.SetNum(FMath::Min(Near.Num(), SolidCars));
+	TArray<int32, TInlineAllocator<SolidCars>> Waiting;
+	for (const TPair<float, int32>& One : Near)
+	{
+		if (!Hard.Contains(One.Value))
+		{
+			Waiting.Add(One.Value);
+		}
+	}
+	for (int32 Slot = 0; Slot < SolidCars; ++Slot)
+	{
+		bool bNew = false;
+		if (!Near.ContainsByPredicate([this, Slot](const TPair<float, int32>& One) { return One.Value == Hard[Slot]; }))
+		{
+			Hard[Slot] = Waiting.IsEmpty() ? INDEX_NONE : Waiting.Pop();
+			bNew = true;
+		}
+		for (int32 Part = 0; Part < 2; ++Part)
+		{
+			UBoxComponent* Box = Solids[Slot * 2 + Part];
+			const FChaseCarModel* Model = Hard[Slot] == INDEX_NONE ? nullptr : &Models[Cars[Hard[Slot]].Model];
+			const bool bUsed = Model && (Part == 0 || Model->Bonnet > 0.f);
+			if (!bUsed)
+			{
+				Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				continue;
+			}
+			const float Low = Part ? Model->Bonnet : 0.f;
+			const float High = Part || Model->Bonnet <= 0.f ? Model->Size.Z : Model->Bonnet;
+			const FTransform& Place = Cars[Hard[Slot]].Place;
+			if (bNew)
+			{
+				Box->SetBoxExtent(FVector(Model->Size.X * (Part ? 0.52f : 1.f), Model->Size.Y * (Part ? 0.78f : 1.f), (High - Low) * 0.5f), false);
+			}
+			Box->SetWorldTransform(FTransform(Place.GetRotation(), Place.TransformPosition(FVector(Part ? -30.f : 0.f, 0.f, (High + Low) * 0.5f))), false, nullptr, bNew || Cars[Hard[Slot]].bTeleported ? ETeleportType::TeleportPhysics : ETeleportType::None);
+			Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		}
 	}
 }
@@ -234,6 +613,6 @@ void AChaseTraffic::PlaceLights()
 			HeadLights[Slot * 2 + Side]->SetIntensity(HeadBrightness * Share);
 		}
 		TailLights[Slot]->SetWorldLocation(Car.Place.TransformPosition(Model.TailLamp * FVector(1.f, 0.f, 1.f)));
-		TailLights[Slot]->SetIntensity(TailBrightness * Share);
+		TailLights[Slot]->SetIntensity(TailBrightness * FMath::Lerp(1.f, 4.5f, Car.Braking) * Share);
 	}
 }

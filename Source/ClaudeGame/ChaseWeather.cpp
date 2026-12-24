@@ -1,9 +1,12 @@
 #include "ChaseWeather.h"
+#include "ChaseNoise.h"
 #include "Camera/PlayerCameraManager.h"
 #include "ClaudeGame.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/Texture2D.h"
+#include "RenderUtils.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/KismetMaterialLibrary.h"
@@ -13,31 +16,14 @@
 
 namespace
 {
-	const FName RoofTag(TEXT("Roof"));			// put on the boxes he runs on by build_city.py
-	// Copies of hash, noise and cloud in make_city_materials.py. Keep them the same.
-	float Part(float X) { return X - FMath::FloorToFloat(X); }
-	float Hash(FVector2f P)
-	{
-		P = FVector2f(Part(P.X * 0.1031f), Part(P.Y * 0.1030f));
-		const float Add = P.X * (P.Y + 33.33f) + P.Y * (P.X + 33.33f);
-		P += FVector2f(Add, Add);
-		return Part((P.X + P.Y) * P.X);
-	}
-	float Noise(const FVector2f& P)
-	{
-		const FVector2f I(FMath::FloorToFloat(P.X), FMath::FloorToFloat(P.Y));
-		FVector2f F = P - I;
-		F = F * F * (FVector2f(3.f, 3.f) - F * 2.f);
-		return FMath::Lerp(FMath::Lerp(Hash(I), Hash(I + FVector2f(1.f, 0.f)), F.X), FMath::Lerp(Hash(I + FVector2f(0.f, 1.f)), Hash(I + FVector2f(1.f, 1.f)), F.X), F.Y);
-	}
-	float Cloud(const FVector2f& P)
-	{
-		auto Shift = [](const FVector2f& Q, float By) { return Q + FVector2f(By, By); };
-		return Noise(P) * 0.5f + Noise(Shift(P * 2.03f, 17.f)) * 0.27f + Noise(Shift(P * 4.1f, 5.f)) * 0.15f + Noise(Shift(P * 8.3f, 9.f)) * 0.08f;
-	}
-
+	using ChaseNoise::Cloud;
 	constexpr int32 StepSlots = 8;				// Step0 to Step7 in the parameter collection
-	constexpr int32 SplashRoofs = 3;
+	constexpr int32 CoverSize = 128;			// cells of 1 m to a side. The same in cover() of make_city_materials.py
+	constexpr float CoverCell = 100.f;			// cm
+	constexpr float CoverTop = 40000.f;			// cm; higher than any tower
+	constexpr float CoverLow = -600.f;
+	constexpr float SeaLevel = -160.f;
+	constexpr int32 CoverPerFrame = 700;		// lines traced each frame at the most
 	constexpr int32 StompSlots = 2;
 	constexpr float PuddleDepth = 4.f;			// cm of water in a puddle and on roof that is only damp
 	constexpr float DampDepth = 0.8f;
@@ -92,10 +78,7 @@ AChaseWeather::AChaseWeather()
 	Bolt->SetBoundsScale(1.f);
 	Bolt->bVisibleInRayTracing = true;			// so it shows in the puddles and the glass
 	Bolt->SetVisibility(false);
-	for (int32 Index = 0; Index < SplashRoofs; ++Index)
-	{
-		Splashes.Add(AddLayer(*FString::Printf(TEXT("Splashes%d"), Index)));
-	}
+	Splashes = AddLayer(TEXT("Splashes"));
 	for (int32 Index = 0; Index < StompSlots + SplashSlots; ++Index)
 	{
 		UStaticMeshComponent* Water = AddLayer(*FString::Printf(TEXT("Water%d"), Index));
@@ -121,22 +104,15 @@ void AChaseWeather::BeginPlay()
 	Bolt->SetStaticMesh(BoltMesh);
 	Bolt->SetMaterial(0, BoltMaterial);
 	UKismetMaterialLibrary::SetVectorParameterValue(this, Shared, TEXT("Blast"), FLinearColor(0.f, 0.f, -100.f, 0.f));
-	Rain->SetStaticMesh(RainMesh);
-	Rain->SetMaterial(0, RainMaterial);
-	FarRain->SetStaticMesh(RainMesh);
-	FarRain->SetMaterial(0, FarRainMaterial);
-	for (UStaticMeshComponent* Layer : Splashes)
+	StartCover();
+	auto Dress = [this](UStaticMeshComponent* Layer, UStaticMesh* Mesh, UMaterialInterface* Look)
 	{
-		Layer->SetStaticMesh(SplashMesh);
-		SplashLooks.Add(Layer->CreateDynamicMaterialInstance(0, SplashMaterial));
-	}
-	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
-	{
-		if (It->ActorHasTag(RoofTag))
-		{
-			Roofs.Add(*It);
-		}
-	}
+		Layer->SetStaticMesh(Mesh);
+		Layer->CreateDynamicMaterialInstance(0, Look)->SetTextureParameterValue(TEXT("Cover"), Cover);
+	};
+	Dress(Rain, RainMesh, RainMaterial);
+	Dress(FarRain, RainMesh, FarRainMaterial);
+	Dress(Splashes, SplashMesh, SplashMaterial);
 	for (int32 Index = 0; Index < StepSlots; ++Index)
 	{
 		UKismetMaterialLibrary::SetVectorParameterValue(this, Shared, *FString::Printf(TEXT("Step%d"), Index), FLinearColor(0.f, 0.f, -100.f, 0.f));
@@ -164,36 +140,68 @@ void AChaseWeather::Tick(float DeltaSeconds)
 	UKismetMaterialLibrary::SetVectorParameterValue(this, Shared, TEXT("EyeSpeed"), FLinearColor(EyeSpeed.X, EyeSpeed.Y, EyeSpeed.Z, 0.f));
 	UKismetMaterialLibrary::SetScalarParameterValue(this, Shared, TEXT("Now"), GetWorld()->GetTimeSeconds());
 	UpdateWind(DeltaSeconds);
-	UpdateSplashes();
+	UpdateCover();
 	UpdateWater(DeltaSeconds);
 	UpdateLightning(DeltaSeconds);
 }
 
-void AChaseWeather::UpdateSplashes()
+// --- What the rain falls on ----------------------------------------------------
+
+void AChaseWeather::StartCover()
 {
-	// The boxes are one metre across before scaling, so their scale is their size.
-	Roofs.Sort([this](const AActor& A, const AActor& B)
+	Cover = UTexture2D::CreateTransient(CoverSize, CoverSize, PF_R32_FLOAT, TEXT("Cover"));
+	Cover->SRGB = false;
+	Cover->Filter = TF_Nearest;
+	Cover->AddressX = Cover->AddressY = TA_Wrap;
+	Cover->UpdateResource();
+	CoverHeights.Init(CoverTop, CoverSize * CoverSize);
+	CoverOwners.Init(FIntPoint(MAX_int32, MAX_int32), CoverSize * CoverSize);
+	for (int32 Y = -CoverSize / 2; Y < CoverSize / 2; ++Y)
 	{
-		auto Away = [this](const AActor& Roof)
+		for (int32 X = -CoverSize / 2; X < CoverSize / 2; ++X)
 		{
-			const FVector Local = Roof.GetActorTransform().InverseTransformPositionNoScale(Eye);
-			const FVector Half = Roof.GetActorScale3D() * 50.f;
-			return FMath::Square(FMath::Max(0.f, FMath::Abs(Local.X) - Half.X)) + FMath::Square(FMath::Max(0.f, FMath::Abs(Local.Y) - Half.Y));
-		};
-		return Away(A) < Away(B);
-	});
-	for (int32 Index = 0; Index < Splashes.Num(); ++Index)
-	{
-		const bool bUsed = Roofs.IsValidIndex(Index) && Roofs[Index];
-		Splashes[Index]->SetVisibility(bUsed);
-		if (bUsed)
-		{
-			const FTransform Place = Roofs[Index]->GetActorTransform();
-			const FVector Half = Place.GetScale3D() * 50.f;
-			const FVector Along = Place.GetUnitAxis(EAxis::X);
-			SplashLooks[Index]->SetVectorParameterValue(TEXT("RoofMiddle"), FLinearColor(Place.GetLocation().X, Place.GetLocation().Y, Place.GetLocation().Z + Half.Z, 0.f));
-			SplashLooks[Index]->SetVectorParameterValue(TEXT("RoofSize"), FLinearColor(Half.X, Half.Y, Along.X, Along.Y));
+			CoverOrder.Add(FIntPoint(X, Y));
 		}
+	}
+	CoverOrder.Sort([](const FIntPoint& A, const FIntPoint& B) { return A.SizeSquared() < B.SizeSquared(); });
+}
+
+void AChaseWeather::UpdateCover()
+{
+	// The map wraps round, so a cell keeps its place in the texture while the camera moves and only new cells are looked at, the nearest first.
+	const FIntPoint Middle(FMath::FloorToInt32(Eye.X / CoverCell), FMath::FloorToInt32(Eye.Y / CoverCell));
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(ChaseCover), true);
+	int32 Left = bCoverReady ? CoverPerFrame : CoverOrder.Num();
+	bool bChanged = false;
+	for (const FIntPoint& Offset : CoverOrder)
+	{
+		const FIntPoint Cell = Middle + Offset;
+		const int32 Slot = (Cell.Y & (CoverSize - 1)) * CoverSize + (Cell.X & (CoverSize - 1));
+		if (CoverOwners[Slot] == Cell)
+		{
+			continue;
+		}
+		if (--Left < 0)
+		{
+			break;
+		}
+		const FVector Top((Cell.X + 0.5) * CoverCell, (Cell.Y + 0.5) * CoverCell, CoverTop);
+		FHitResult Hit;
+		const bool bHit = GetWorld()->LineTraceSingleByObjectType(Hit, Top, FVector(Top.X, Top.Y, CoverLow), FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+		CoverHeights[Slot] = bHit ? FMath::Max(Hit.ImpactPoint.Z, SeaLevel) : SeaLevel;
+		CoverOwners[Slot] = Cell;
+		bChanged = true;
+	}
+	bCoverReady = true;
+	if (bChanged)
+	{
+		FUpdateTextureRegion2D* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, CoverSize, CoverSize);
+		TArray<float>* Copy = new TArray<float>(CoverHeights);
+		Cover->UpdateTextureRegions(0, 1, Region, CoverSize * sizeof(float), sizeof(float), reinterpret_cast<uint8*>(Copy->GetData()), [Copy](uint8*, const FUpdateTextureRegion2D* Regions)
+		{
+			delete Copy;
+			delete Regions;
+		});
 	}
 }
 
@@ -336,6 +344,15 @@ void AChaseWeather::UpdateWater(float DeltaSeconds)
 		// The material moves the water on from the simulated frame to this very moment, and knows where it was one game frame ago.
 		const float Left = (Frames.Num() - At) / SplashRate;
 		Water->SetCustomPrimitiveDataVector3(0, FVector((At - Frame) / SplashRate, Step, 1.f - FMath::Clamp(Left / SplashThin, 0.f, 1.f)));
+	}
+}
+
+void AChaseWeather::Slide(int32 Foot, const FVector& From, const FVector& Toes, float Power)
+{
+	if (Shared)
+	{
+		UKismetMaterialLibrary::SetVectorParameterValue(this, Shared, Foot ? TEXT("Slide1") : TEXT("Slide0"), FLinearColor(From.X, From.Y, Toes.X, Toes.Y));
+		UKismetMaterialLibrary::SetVectorParameterValue(this, Shared, Foot ? TEXT("SlideNow1") : TEXT("SlideNow0"), FLinearColor(GetWorld()->GetTimeSeconds(), Power, 0.f, 0.f));
 	}
 }
 

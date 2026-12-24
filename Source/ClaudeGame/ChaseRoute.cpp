@@ -8,8 +8,7 @@
 
 namespace
 {
-	constexpr float DarkenTime = 0.25f;			// seconds to black after a fall
-	constexpr float LostTextTime = 1.4f;		// seconds the "got away" line is readable before that
+	constexpr float DarkenTime = 0.25f;			// seconds to black before he goes back
 	constexpr float LightenTime = 0.35f;
 	constexpr float SpeedEase = 2.f;			// 1/s; how quickly the helicopter changes speed
 	constexpr float ArriveTime = 1.5f;			// seconds over which it slows into the hover
@@ -74,6 +73,7 @@ void AChaseRoute::Tick(float DeltaSeconds)
 			return;
 		}
 		Hero->OnRestart.AddUObject(this, &AChaseRoute::StartOver);
+		Hero->RestartInstead.BindUObject(this, &AChaseRoute::TryAgain);
 		Hero->AddTickPrerequisiteActor(this);		// so he hangs from where the helicopter is now, not where it was
 		StartOver();
 	}
@@ -105,20 +105,20 @@ void AChaseRoute::Tick(float DeltaSeconds)
 			BestTime = BestTime > 0.f ? FMath::Min(BestTime, RunTime) : RunTime;
 			UE_LOG(LogChase, Display, TEXT("Caught the helicopter in %.1f s with %d falls."), RunTime, Fails);
 		}
-		else if (Hero->GetChaseMovement()->IsMovingOnGround() && Hero->GetActorLocation().Z < StreetHeight)
-		{
-			Fail(TEXT(""));
-		}
 		else if (TooFarTime > LoseTime || HoverLeft <= 0.f)
 		{
-			Fail(TEXT("THEY GOT AWAY"));
+			LoseThem();
 		}
+		break;
+
+	case EChaseState::Lost:
+		FailAge += DeltaSeconds;
 		break;
 
 	case EChaseState::Failed:
 		RunTime += DeltaSeconds;
 		FailAge += DeltaSeconds;
-		if (FailAge >= DarkenTime + (FailText.IsEmpty() ? 0.f : LostTextTime))
+		if (FailAge >= DarkenTime)
 		{
 			ReturnToCheckpoint();
 		}
@@ -281,19 +281,32 @@ float AChaseRoute::GetWantedGap() const
 	return FMath::Lerp(GapAtStart, GapAtEnd, FMath::Clamp(HeroDistance / FMath::Max(RouteLength, 1.f), 0.f, 1.f));
 }
 
-void AChaseRoute::Fail(const TCHAR* Why)
+void AChaseRoute::LoseThem()
 {
-	State = EChaseState::Failed;
-	FailText = Why;
+	State = EChaseState::Lost;
+	FailText = TEXT("THEY GOT AWAY");
 	FailAge = 0.f;
 	++Fails;
-	UE_LOG(LogChase, Display, TEXT("Chase failed at %.0f m (%s), back to checkpoint %d."), HeroDistance / 100.f, FailText.IsEmpty() ? TEXT("street") : TEXT("too far"), Checkpoint);
+	UE_LOG(LogChase, Display, TEXT("Chase failed at %.0f m: too far behind. The city is his until he tries again from checkpoint %d."), HeroDistance / 100.f, Checkpoint);
+}
+
+bool AChaseRoute::TryAgain()
+{
+	if (State != EChaseState::Lost)
+	{
+		return false;
+	}
+	State = EChaseState::Failed;
+	FailAge = 0.f;
+	FailText.Reset();
+	return true;
 }
 
 void AChaseRoute::ReturnToCheckpoint()
 {
 	const float Time = RunTime;
 	const int32 Falls = Fails;
+	State = EChaseState::Chasing;
 	if (!Checkpoints.IsValidIndex(Checkpoint))
 	{
 		Hero->Restart();		// he never reached a roof, so back to the kneel; this also calls StartOver
@@ -342,7 +355,7 @@ float AChaseRoute::GetDarkness() const
 {
 	if (State == EChaseState::Failed)
 	{
-		return FMath::Clamp((FailAge - (FailText.IsEmpty() ? 0.f : LostTextTime)) / DarkenTime, 0.f, 1.f);
+		return FMath::Clamp(FailAge / DarkenTime, 0.f, 1.f);
 	}
 	return 1.f - FMath::Clamp(LightAge / LightenTime, 0.f, 1.f);
 }

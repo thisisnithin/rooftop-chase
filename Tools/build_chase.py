@@ -26,10 +26,10 @@ ROOFS = [
     ('wall_l',   36,  50,  26,  -2,   0, False, ''),
     ('jump',     12,  48,  26,   0,  12, False, 'Again, on the other side'),
     ('wall_r',   38,  50,  26,  -2,   0, True,  ''),
-    ('jump',     14,  55,  28,   3,  12, False, 'Jump, then E to swing from the yellow hook'),
+    ('jump',     14,  55,  28,   3,  12, False, 'Jump, then E to swing from the rail under the sky garden'),
     ('hook',     70, 115,  40,   0,   0, True,  CHANCE),
     ('jump',     15,  45,  36,   1,   0, False, ''),                # straight on and wide, so a missed leap comes down on a roof
-    ('climb',     7,  78,  40,  10,   0, False, 'Hook ahead: jump, then E'),
+    ('climb',     7,  78,  40,  10,   0, False, 'Crane arm ahead: jump, then E'),
     ('hook',     74, 115,  40,   0,   0, True,  ''),
     ('jump',     14,  48,  28,  -4, -12, False, ''),
     ('wall_l',   34,  26,  26,  -1,   0, False, ''),

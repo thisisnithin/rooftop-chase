@@ -107,10 +107,55 @@ g = Piece(S); shell(g, 0, 0, 0, R, SIX); [desk(g, x, y, t, R) for x, y, t in ((1
 g = Piece(S); shell(g, 1, 1, .5, R, SQUARE); g.box(1.0, 3.8, 2.0, 3.3, FLOOR + .71, FLOOR + .75, 'Wood', .01); g.box(1.8, 3.0, 2.4, 2.9, FLOOR, FLOOR + .71, 'Black')                                               # meeting room
 [chair(g, x, y, t) for x in (1.3, 2.4, 3.5) for y, t in ((1.6, 0), (3.7, math.pi))]; g.box(1.7, 3.5, D - .07, D - .02, FLOOR + .95, FLOOR + 1.98, 'Black', .006); g.box(1.72, 3.48, D - .075, D - .069, FLOOR + .97, FLOOR + 1.96, 'Screen'); plant(g, .45, .8, R); g.save('SM_Room_2')
 g = Piece(S); shell(g, 1, 0, 0, R, SQUARE); desk(g, 2.2, 2.3, math.pi, R); chair(g, 1.7, 3.6, math.pi); chair(g, 2.8, 3.6, math.pi); shelf(g, .3, 1.6, R); shelf(g, 2.1, 1.6, R); plant(g, 4.3, .7, R); g.box(.065, .09, 2.2, 3.6, FLOOR + 1.1, FLOOR + 2.0, 'Colour'); g.save('SM_Room_3')      # manager
-g = Piece(S); shell(g, 0, 1, 2.0, R, SIX); cabinet(g, .2, 1.6, 2.0, R); cabinet(g, 3.1, 1.5, 1.2, R)
-for k in range(5): x = R.uniform(.5, 4.0); y = R.uniform(.7, 3.2); a = R.uniform(.35, .55); g.box(x, x + a, y, y + a, FLOOR, FLOOR + R.uniform(.3, .5), 'Wood', .004, R.uniform(0, 1.5))
-g.save('SM_Room_4')                                                                                                                                                                                                        # half empty, boxes
-g = Piece(['Paint', 'Carpet', 'Tiles']); g.box(0, W, .02, D, FLOOR - .1, FLOOR, 'Carpet'); g.box(0, W, .16, D, CEIL, CEIL + .1, 'Tiles'); g.box(0, W, D * .6, D * .6 + .1, FLOOR, CEIL, 'Paint'); g.save('SM_Room_Off')          # lights out
+def sofa(g, x, y, turn, w=2.0):
+    a = dict(turn=turn, about=(x, y)); g.box(x - w / 2, x + w / 2, y - .42, y + .42, FLOOR + .08, FLOOR + .30, 'Colour', .03, **a); g.box(x - w / 2, x + w / 2, y + .22, y + .46, FLOOR + .25, FLOOR + .84, 'Colour', .05, **a)
+    for e in (-1, 1): g.box(x + e * w / 2 - .10, x + e * w / 2 + .10, y - .43, y + .46, FLOOR + .08, FLOOR + .62, 'Colour', .04, **a)
+    n = max(1, round(w / .8)); p = (w - .24) / n
+    for k in range(n): u = x - w / 2 + .12 + k * p; g.box(u + .01, u + p - .01, y - .43, y + .22, FLOOR + .30, FLOOR + .47, 'Colour', .04, **a); g.box(u + .05, u + p - .05, y + .06, y + .24, FLOOR + .45, FLOOR + .82, 'White' if k % 2 else 'Colour', .05, **a)
+def table(g, x, y, w, d, h, turn=0, top='Wood'):
+    a = dict(turn=turn, about=(x, y)); g.box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, FLOOR + h - .035, FLOOR + h, top, .008, **a)
+    for u in (-1, 1):
+        for v in (-1, 1): g.box(x + u * (w / 2 - .06) - .02, x + u * (w / 2 - .06) + .02, y + v * (d / 2 - .06) - .02, y + v * (d / 2 - .06) + .02, FLOOR, FLOOR + h - .035, 'Black', **a)
+def pendant(g, x, y, z, r=.19):
+    g.rod(x, y, z + .2, CEIL, .008, 'Black', 6); g.rod(x, y, z, z + .2, r, 'White', 20, r * .45); g.rod(x, y, z - .006, z + .002, r * .86, 'Light', 20)
+def standing(g, x, y):
+    g.rod(x, y, FLOOR, FLOOR + .03, .15, 'Black', 16); g.rod(x, y, FLOOR, FLOOR + 1.45, .013, 'Black', 8); g.rod(x, y, FLOOR + 1.42, FLOOR + 1.70, .19, 'Light', 20, .13)
+def picture(g, x, z, w, h): g.box(x - w / 2, x + w / 2, D - .035, D - .001, z - h / 2, z + h / 2, 'Black', .004); g.box(x - w / 2 + .04, x + w / 2 - .04, D - .04, D - .03, z - h / 2 + .04, z + h / 2 - .04, 'Colour')
+def curtains(g):
+    for x0, x1 in ((.05, .75), (W - .75, W - .05)):
+        n = 14
+        for k in range(n): u = x0 + (x1 - x0) * k / n; g.box(u, u + (x1 - x0) / n * 1.05, .20 + .035 * (k % 2), .24 + .035 * (k % 2), FLOOR + .02, CEIL - .04, 'White' if k % 7 == 3 else 'Colour')
+    g.box(.03, W - .03, .20, .29, CEIL - .05, CEIL - .02, 'White')
+def cups(g, x, y, z, rng, n=5):
+    for k in range(n): u, v = x + rng.uniform(-.4, .4), y + rng.uniform(-.2, .2); g.rod(u, v, z, z + .09, .035, rng.choice(('White', 'Colour')), 10)
+BASE = [(x, y, .22, .22) for x in (1.0, 2.4, 3.8) for y in (1.2, 3.9)]
+g = Piece(S); shell(g, 0, 1, 2.0, R, SQUARE); sofa(g, 1.3, 1.6, math.pi, 1.9); table(g, 1.3, 2.7, 1.0, .55, .40); sofa(g, 1.3, 3.8, 0, 1.9)                  # office pantry: sofas, counter, fridge, bar table
+g.box(3.0, 4.7, D - .62, D - .05, FLOOR, FLOOR + .90, 'White', .01); g.box(2.98, 4.72, D - .64, D - .05, FLOOR + .90, FLOOR + .93, 'Black', .006); g.box(3.0, 4.7, D - .38, D - .05, FLOOR + 1.45, FLOOR + 2.15, 'Wood', .01); g.box(4.0, 4.68, 3.5, 4.2, FLOOR, FLOOR + 1.85, 'White', .02); cups(g, 3.8, D - .35, FLOOR + .93, R)
+table(g, 3.5, 1.7, 1.3, .6, 1.05); cups(g, 3.5, 1.7, FLOOR + 1.05, R, 3); plant(g, 4.3, .75, R); pendant(g, 3.1, 1.7, FLOOR + 1.9); pendant(g, 3.9, 1.7, FLOOR + 1.9); picture(g, .95, FLOOR + 1.6, .9, .6); g.save('SM_Room_4')
+g = Piece(S); shell(g, 1, 1, 3.7, R, BASE); sofa(g, 1.15, 2.7, math.pi / 2, 2.1); table(g, 2.3, 2.7, .6, 1.1, .38); g.box(4.3, 4.72, 1.8, 3.7, FLOOR, FLOOR + .45, 'Wood', .01); g.box(4.66, 4.71, 1.95, 3.55, FLOOR + .75, FLOOR + 1.68, 'Black', .006); g.box(4.652, 4.661, 1.98, 3.52, FLOOR + .78, FLOOR + 1.65, 'Screen')
+g.box(1.6, 3.6, 1.7, 3.7, FLOOR, FLOOR + .012, 'Colour'); standing(g, .55, 4.3); plant(g, 4.35, 1.1, R); shelf(g, .3, 1.5, R); picture(g, 2.6, FLOOR + 1.6, 1.1, .75); curtains(g); g.save('SM_Room_5')                          # living room
+g = Piece(S); shell(g, 1, 1, .4, R, BASE[:2]); g.box(1.6, 3.4, 2.9, 5.0, FLOOR + .10, FLOOR + .32, 'Wood', .02); g.box(1.62, 3.38, 2.92, 4.98, FLOOR + .32, FLOOR + .55, 'White', .06); g.box(1.58, 3.42, 2.86, 4.15, FLOOR + .42, FLOOR + .60, 'Colour', .06); g.box(1.5, 3.5, D - .10, D - .02, FLOOR, FLOOR + 1.15, 'Wood', .02)
+for x in (2.05, 2.95): g.box(x - .34, x + .34, 4.45, 4.90, FLOOR + .54, FLOOR + .70, 'White', .06)
+for x in (1.25, 3.75): g.box(x - .22, x + .22, 4.95, 5.4, FLOOR, FLOOR + .48, 'Wood', .01); g.rod(x, 5.15, FLOOR + .48, FLOOR + .70, .02, 'Black', 8); g.rod(x, 5.15, FLOOR + .68, FLOOR + .92, .14, 'Light', 18, .10)
+g.box(4.15, 4.74, 1.0, 3.4, FLOOR, FLOOR + 2.3, 'Wood', .01); g.box(4.14, 4.15, 2.19, 2.21, FLOOR + .1, FLOOR + 2.2, 'Black'); picture(g, 2.5, FLOOR + 1.75, 1.2, .5); curtains(g); g.save('SM_Room_6')                       # bedroom
+g = Piece(S); shell(g, 1, 0, 0, R, BASE); g.box(.06, .66, 1.6, 5.3, FLOOR, FLOOR + .88, 'White', .01); g.box(.06, .68, 1.58, 5.32, FLOOR + .88, FLOOR + .92, 'Black', .006); g.box(.06, .42, 1.6, 4.4, FLOOR + 1.45, FLOOR + 2.2, 'Wood', .01); g.box(.06, .72, .8, 1.5, FLOOR, FLOOR + 1.85, 'White', .02)
+for k in range(1, 6): g.box(.655, .665, 1.6 + k * .62 - .004, 1.6 + k * .62 + .004, FLOOR + .08, FLOOR + .86, 'Black')
+table(g, 2.9, 2.6, 1.7, .9, .75); [chair(g, x, y, t) for x in (2.45, 3.35) for y, t in ((1.9, 0), (3.3, math.pi))]; cups(g, 2.9, 2.6, FLOOR + .75, R, 6); [pendant(g, x, 2.6, FLOOR + 1.55) for x in (2.5, 3.3)]; cups(g, .4, 3.4, FLOOR + .92, R, 5); shelf(g, 2.0, 2.2, R); g.save('SM_Room_7')      # kitchen with a dining table
 
-# --- street lamp: a real one, 9 m tall ----------------------------------------------------------
+for name, arm in (('SM_Signal', 0), ('SM_SignalArm', 1)):       # traffic lights: the driver comes along +x and looks at them; the arm reaches out over the road to the driver's right
+    g = Piece(['Frame', 'Black', 'Red', 'Amber', 'Green']); g.rod(0, 0, .15, 1.2, .09, 'Frame', 16); g.rod(0, 0, 1.2, 5.75 if arm else 3.65, .075 if arm else .055, 'Frame', 16, .06 if arm else .05); g.box(-.16, .16, -.16, .16, .15, .19, 'Frame', .01)
+    heads = [(0, 2.95)] + ([(-4.6, 5.65)] if arm else [])
+    if arm: g.box(-.05, .05, -5.0, .05, 5.60, 5.70, 'Frame', .015)
+    for y, z in heads:
+        g.box(-.34, -.10, y - .19, y + .19, z - .55, z + .55, 'Black', .03); g.box(-.115, -.10, y - .33, y + .33, z - .69, z + .69, 'Black', .004); g.box(-.10, .0, y - .03, y + .03, z - .4, z - .34, 'Frame'); g.box(-.10, .0, y - .03, y + .03, z + .34, z + .4, 'Frame')
+        for k, colour in enumerate(('Red', 'Amber', 'Green')):
+            c = z + .34 - k * .34; m = 20; n = len(g.v); g.v += [(-.352, y, c)] + [(-.345, y + .135 * math.cos(math.tau * i / m), c + .135 * math.sin(math.tau * i / m)) for i in range(m)]
+            for i in range(m): g.f.append((n, n + 1 + (i + 1) % m, n + 1 + i)); g.m.append(g.slots.index(colour))
+            for i in range(m // 2 + 1):                                                  # the hood that keeps rain and sun off
+                n = len(g.v); a0, a1 = math.pi * i / (m // 2 + 1), math.pi * (i + 1) / (m // 2 + 1)
+                for d in (0, .008): g.v += [(-.34, y + (.150 + d) * math.cos(a0), c + (.150 + d) * math.sin(a0)), (-.34, y + (.150 + d) * math.cos(a1), c + (.150 + d) * math.sin(a1)), (-.56, y + (.150 + d) * math.cos(a1), c + (.150 + d) * math.sin(a1)), (-.56, y + (.150 + d) * math.cos(a0), c + (.150 + d) * math.sin(a0))]
+                g.f += [(n, n + 1, n + 2, n + 3), (n + 7, n + 6, n + 5, n + 4), (n + 3, n + 2, n + 6, n + 7)]; g.m += [g.slots.index('Black')] * 3
+    g.save(name)
+
+g = Piece(['Glass']); g.v, g.f, g.m = [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)], [(0, 1, 2, 3)], [0]; g.save('SM_PaneSheet')      # one sheet of window glass, stretched over a whole side
 g = Piece(['Frame', 'Light']); g.rod(0, 0, 0, 1.1, .11, 'Frame', 16); g.rod(0, 0, 1.1, 9, .075, 'Frame', 16, .05); g.box(-.03, .03, -1.9, .05, 8.93, 8.99, 'Frame', .008); g.box(-.14, .14, -2.4, -1.7, 8.86, 8.97, 'Frame', .02); g.box(-.11, .11, -2.35, -1.8, 8.845, 8.862, 'Light'); g.save('SM_StreetLamp')

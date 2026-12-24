@@ -16,6 +16,8 @@ enum class EChaseState : uint8
 	Chasing,
 	/** Fell or lost them: the screen goes dark and he is put back at the last checkpoint. */
 	Failed,
+	/** They got away. He can run on as long as he likes, or try again. */
+	Lost,
 	Caught
 };
 
@@ -86,6 +88,8 @@ public:
 	float GetMeetTime() const { return MeetTime; }
 	/** 0 clear, 1 black. */
 	float GetDarkness() const;
+	/** Seconds since they got away. */
+	float GetLostTime() const { return FailAge; }
 	const FString& GetHint() const;
 	const FString& GetFailText() const { return FailText; }
 	const AChaseHelicopter* GetHelicopter() const { return Helicopter; }
@@ -163,8 +167,10 @@ protected:
 
 private:
 	void StartOver();
+	/** The restart button after they got away: back to the last checkpoint. False if there is nothing to go back to. */
+	bool TryAgain();
 	void ReturnToCheckpoint();
-	void Fail(const TCHAR* Why);
+	void LoseThem();
 	void TrackHero();
 	void FlyHelicopter(float DeltaSeconds, bool bSnap);
 	/** Works out where his leap comes closest to the helicopter, and when. */

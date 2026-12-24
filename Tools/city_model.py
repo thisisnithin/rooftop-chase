@@ -5,7 +5,7 @@ Writes FBX files to Saved/Chase/City/ and list.json, which build_city.py brings 
 
 Every face carries two sets of UVs. On glass: UV0 counts windows and floors, so each window can have its own room. Elsewhere UV0 is in metres.
 UV1 is (style, seed), the same all over one building."""
-import bpy, json, math, os, random, sys
+import bpy, json, math, os, random, re, sys
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,8 +23,9 @@ for i, b in enumerate(data['buildings']):
         x, y = sum(q[0] for q in b['p']) / len(b['p']), sum(q[1] for q in b['p']) / len(b['p'])
         if not any(o is not b and o['base'] < b['base'] and o['h'] >= b['base'] - 2 and inside(x, y, o['p']) for o in data['buildings']): b['base'] = 0; grounded.append(i)
 print('GROUNDED', len(grounded))
-WALL, GLASS, ROOF, METAL, GLOW = range(5)
-SLOTS = ['Wall', 'Glass', 'Roof', 'Metal', 'Glow']
+WALL, GLASS, ROOF, METAL, GLOW, FRONT, FRONTMETAL = range(7)      # the two fronts and the glass make way when the real front comes near (ChaseCity.cpp)
+SLOTS = ['Wall', 'Glass', 'Roof', 'Metal', 'Glow', 'Front', 'FrontMetal']
+SPAN = {'grid': 2, 'ribbon': 1, 'fins': 3, 'curtain': 3, 'house': 2}      # windows to a room; the same in ChaseCity.cpp and M_Glass
 # name: bay width, floor height, slab height, how far slabs and piers stand out, pier width
 STYLES = {
     'grid':    (2.4, 3.6, 1.25, 0.45, 0.45, 0.95),      # pale concrete, small square windows, as in the film
@@ -81,42 +82,50 @@ def ring(g, inner, outer, z, h, mat, under=True):
         if under: g.face([(*c, z), (*d, z), (*b, z), (*a, z)], mat, [c, d, b, a])
         run += l
 
-def tower(g, outline, base, top, style, rng, inward=False, gear=True, lip=1.1, detail=True, kit=None):
-    """inward keeps every part inside the outline, for buildings he touches."""
+def tower(g, outline, base, top, style, rng, inward=False, gear=True, lip=.45, detail=True, kit=None, hull=False, home=0):
+    """inward keeps every part inside the outline, for buildings he touches. kit is filled with what the real front needs. hull makes only the plain solid shape he runs on."""
     bay, floor, slab_h, slab_d, pier_d, pier_w = STYLES[style]
     if inward: slab_d, pier_d = min(slab_d, 0.35), min(pier_d, 0.35)
     p = ccw(outline); deep = max(slab_d, pier_d)
     core = grow(p, -deep) if inward else p
     face = grow(core, slab_d)
-    floors = max(1, round((top - base) / floor)); fh = (top - base) / floors
-    seed = rng.random(); g.id = (ORDER.index(style) / 8.0, seed); shift = rng.randrange(0, 40) * 8; count = shift
-    if kit is not None:                                         # the front itself is put together in Unreal from the pieces of facade_kit.py
-        detail = False; kit.update(style=style, seed=round(seed, 4), base=base, floor=fh, floors=floors, thin=deep / max(STYLES[style][3] + (0 if style == 'curtain' else .05), STYLES[style][4]), sides=[]); kit['pane'].id = g.id; wide = grow(core, deep)
+    floors = max(1, round((top - base) / floor)); fh = (top - base) / floors; wide = grow(core, deep)
+    seed = rng.random(); g.id = ((ORDER.index(style) + 8 * home) / 64.0, seed); shift = rng.randrange(0, 40) * 8; count = shift
+    if hull:                                                    # as wide as the front stands out, so his hands and feet meet what he sees
+        o = p if inward else wide
+        for i in range(len(o)): u, v = o[i - 1], o[i]; g.face([(*u, base), (*v, base), (*v, top + lip), (*u, top + lip)], WALL, [(0, 0)] * 4)
+        if lip:
+            q = grow(face, -.35)
+            for i in range(len(q)): u, v = q[i], q[i - 1]; g.face([(*u, top), (*v, top), (*v, top + lip), (*u, top + lip)], WALL, [(0, 0)] * 4); g.face([(*o[i - 1], top + lip), (*o[i], top + lip), (*q[i], top + lip), (*q[i - 1], top + lip)], WALL, [(0, 0)] * 4)
+        cap(g, o, top, ROOF); base > 0 and soffit(g, o, base)
+    if kit is not None:
+        kit.update(style=ORDER.index(style), seed=seed, home=home, base=base, floor=fh, floors=floors, thin=deep / max(STYLES[style][3] + (0 if style == 'curtain' else .05), STYLES[style][4]), sides=[])
         for i in range(len(core)):
             a, b, e = core[i - 1], core[i], core[(i + 1) % len(core)]; l, l2 = math.dist(a, b), math.dist(b, e); n1, n2 = ((b[1] - a[1]) / l, (a[0] - b[0]) / l), ((e[1] - b[1]) / l2, (b[0] - e[0]) / l2)
-            kit['sides'].append([a[0], -a[1], b[0], -b[1], max(1, round(l / bay))])
             if (b[0] - a[0]) * (e[1] - b[1]) - (b[1] - a[1]) * (e[0] - b[0]) > 0:          # fill the outer corner between two fronts
                 q = [(b[0] + n1[0] * deep, b[1] + n1[1] * deep), wide[i], (b[0] + n2[0] * deep, b[1] + n2[1] * deep)]
                 for u, v in ((q[0], q[1]), (q[1], q[2])): lw = math.dist(u, v); g.face([(*u, base), (*v, base), (*v, top), (*u, top)], METAL if style == 'curtain' else WALL, [(0, base), (lw, base), (lw, top), (0, top)])
     for i in range(len(core)):                                  # glass, and the piers in front of it
-        a, b = core[i - 1], core[i]; l = math.dist(a, b); n = max(1, round(l / bay))
-        (g if kit is None else kit['pane']).face([(*a, base), (*b, base), (*b, top), (*a, top)], GLASS, [(count, 0), (count + n, 0), (count + n, floors), (count, floors)]); count += n
+        if hull: break
+        a, b = core[i - 1], core[i]; l = math.dist(a, b); n = max(1, round(l / bay)); count = math.ceil(count / SPAN[style]) * SPAN[style]      # rooms start at whole numbers of rooms
+        kit is not None and kit['sides'].append([a[0], -a[1], b[0], -b[1], n, count])
+        g.face([(*a, base), (*b, base), (*b, top), (*a, top)], GLASS, [(count, 0), (count + n, 0), (count + n, floors), (count, floors)]); count += n
         if not detail or l < 1.2: continue
         ux, uy = (b[0] - a[0]) / l, (b[1] - a[1]) / l; nx, ny = uy, -ux; w = min(pier_w, l / n * 0.5)
         for k in range(n + 1):
             m = k * l / n; s, e = max(0, m - w / 2), min(l, m + w / 2)
             q = [(a[0] + ux * s, a[1] + uy * s), (a[0] + ux * s + nx * pier_d, a[1] + uy * s + ny * pier_d), (a[0] + ux * e + nx * pier_d, a[1] + uy * e + ny * pier_d), (a[0] + ux * e, a[1] + uy * e)]
-            at = METAL if style == 'curtain' else WALL
+            at = FRONTMETAL if style == 'curtain' else FRONT
             for u, v, o in ((q[0], q[1], 0), (q[1], q[2], s), (q[2], q[3], 0)):
                 lw = math.dist(u, v); g.face([(*u, base), (*v, base), (*v, top), (*u, top)], at, [(o, base), (o + lw, base), (o + lw, top), (o, top)])
-    if detail:
-        for k in range(floors): ring(g, core, face, base + k * fh, slab_h if k else slab_h * 1.6, METAL if style == 'curtain' else WALL)
-    if lip:                                                     # parapet, then the roof behind it
+    if detail and not hull:
+        for k in range(floors): ring(g, core, face, base + k * fh, slab_h if k else slab_h * 1.6, FRONTMETAL if style == 'curtain' else FRONT)
+    if lip and not hull:                                                     # parapet, then the roof behind it
         ring(g, grow(face, -0.35), face, top - 0.4, lip + 0.4, WALL)
         q = grow(face, -0.35)
         for i in range(len(q)):
             a, b = q[i], q[i - 1]; l = math.dist(a, b); g.face([(*a, top), (*b, top), (*b, top + lip), (*a, top + lip)], WALL, [(0, 0), (l, 0), (l, lip), (0, lip)])
-    cap(g, face, top, ROOF)
+    if not hull: cap(g, face, top, ROOF)
     if not gear: return
     xs, ys = [q[0] for q in p], [q[1] for q in p]; cx, cy = sum(xs) / len(p), sum(ys) / len(p); size = min(max(xs) - min(xs), max(ys) - min(ys))
     long = max(range(len(p)), key=lambda i: math.dist(p[i - 1], p[i])); yaw = math.atan2(p[long][1] - p[long - 1][1], p[long][0] - p[long - 1][0])
@@ -125,10 +134,10 @@ def tower(g, outline, base, top, style, rng, inward=False, gear=True, lip=1.1, d
         for k in range(rng.randrange(3, 8)):
             u, v = rng.uniform(-0.34, 0.34) * size, rng.choice((-1, 1)) * rng.uniform(0.2, 0.3) * size
             g.box(cx + u * c - v * s, cy + u * s + v * c, top, rng.uniform(1.5, 3), rng.uniform(1.5, 3), rng.uniform(1.2, 2.4), yaw, METAL)
-    if top > 90:
+    if top > 90 and not hull:
         h = rng.uniform(8, 20); g.box(cx, cy, top + 4.6, 0.3, 0.3, h, 0, METAL); g.id = (0.9, 0.0); g.box(cx, cy, top + 4.6 + h, 0.9, 0.9, 0.9, 0, GLOW, True)
         for q in grow(face, -0.6)[::max(1, len(face) // 4)]: g.box(q[0], q[1], top + lip, 0.45, 0.45, 0.45, 0, GLOW, True)
-    if top > 120 and rng.random() < 0.55:                        # a lit crown
+    if top > 120 and not hull and rng.random() < 0.55:                        # a lit crown
         g.id = (0.5, rng.random()); ring(g, face, grow(face, 0.06), top - 2.2, 0.5, GLOW)
 
 def stilts(g, d):
@@ -156,62 +165,47 @@ def centred(g, name, x, y, kind):
     g.v = [(a - x, b - y, c) for a, b, c in g.v]; ob = g.save(name); send(ob, kind); out[-1]['at'] = [x, -y, 0]
 
 for o in list(bpy.data.objects): bpy.data.objects.remove(o)
-only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else ['route', 'near', 'far', 'ground']
-near = [b for b in data['buildings'] if b['d'] < data['near']]; far = [b for b in data['buildings'] if b['d'] >= data['near']]      # off: a made-up tower that stood on a road
-if 'near' in only:
-    for i, b in enumerate(near):
-        if b.get('off'): continue
-        rng = random.Random(i * 7 + 3); g = Mesh(); p = flip(b['p']); up = b['deck']['high'] if 'deck' in b else b['base']; tower(g, p, up, b['h'], style_for(b, rng), rng); 'deck' in b and (stilts(g, b['deck']), soffit(g, p, up))
-        centred(g, 'SM_Near_%03d' % i, sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p), 'near')
-if 'far' in only:
-    tiles = {}
-    for i, b in enumerate(far):
-        if b.get('off'): continue
-        rng = random.Random(i * 13 + 1); p = flip(b['p']); x, y = sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p)
-        g = tiles.setdefault((math.floor(x / 260), math.floor(y / 260)), Mesh()); tower(g, p, b['base'], b['h'], style_for(b, rng), rng, detail=b['d'] < 550 or b['h'] > 90)
-    for (tx, ty), g in tiles.items(): centred(g, 'SM_Far_%d_%d' % (tx + 50, ty + 50), tx * 260 + 130, ty * 260 + 130, 'far')
-def pieces(name, x, y, kind, deck=None, **how):
-    """A building as an empty shell (corners, roof, gear), its sheets of glass, and a note of where the pieces go."""
-    g, k = Mesh(), {'pane': Mesh()}; how.update(base=deck['high']) if deck else None; tower(g, kit=k, **how); pane = k.pop('pane'); deck and (stilts(g, deck), soffit(g, how['outline'], deck['high']))
-    for u in k['sides']: u[0] -= x; u[2] -= x; u[1] += y; u[3] += y
-    if kind == 'route': edge(g, how['outline'][1][0] * 2, how['outline'][2][1] * 2, how['top'])
-    centred(pane, name.replace('SM_', 'SM_Pane_'), x, y, 'pane'); centred(g, name.replace('SM_', 'SM_Shell_'), x, y, 'shell'); out[-1].update(of=name, kit=k)
+only = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else ['houses', 'route', 'solid']
+HOMES = {'apartments', 'hotel', 'residential', 'shophouse', 'house'}
+block = lambda l, w: [(-l / 2, -w / 2), (l / 2, -w / 2), (l / 2, w / 2), (-l / 2, w / 2)]
 def edge(g, l, w, top):
     for x, y, sx, sy in ((0, w / 2 - .15, l, .3), (0, -w / 2 + .15, l, .3), (l / 2 - .15, 0, .3, w - .6), (-l / 2 + .15, 0, .3, w - .6)): g.box(x, y, top, sx, sy, 0.1, 0, METAL)
-block = lambda l, w: [(-l / 2, -w / 2), (l / 2, -w / 2), (l / 2, w / 2), (-l / 2, w / 2)]
-KIT_NEAR = 45                                                    # metres from the route: closer buildings are put together from pieces
-if 'kit' in only:
-    import re; widths = [int(m) for m in re.findall(r"^\s+\('\w+',\s*\d+,\s*\d+,\s*(\d+),", open(os.path.join(ROOT, 'Tools', 'build_chase.py')).read(), re.M)]
-    for i, b in enumerate(near):
-        if b['d'] < KIT_NEAR and not b.get('off'): rng = random.Random(i * 7 + 3); p = flip(b['p']); pieces('SM_Near_%03d' % i, sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p), 'near', outline=p, base=b['base'], top=b['h'], style=style_for(b, rng), rng=rng, deck=b.get('deck'))
+def house(i, b, **how):
+    """One building of the map, always the same for the same number."""
+    rng = random.Random(i * 7 + 3); g, p, d = Mesh(), flip(b['p']), b.get('deck'); tower(g, p, d['high'] if d else b['base'], b['h'], style_for(b, rng), rng, home=int(b['kind'] in HOMES or (b['h'] < 60 and i % 5 == 0)), detail=b['d'] < 550 or b['h'] > 90, **how); d and stilts(g, d); d and not how.get('hull') and soffit(g, p, d['high'])
+    return g
+if 'houses' in only:
+    for i, b in enumerate(data['buildings']):
+        if b.get('off'): continue
+        k = {}; g = house(i, b, kit=k); x, y = sum(q[0] for q in b['p']) / len(b['p']), -sum(q[1] for q in b['p']) / len(b['p'])
+        for u in k['sides']: u[0] -= x; u[2] -= x; u[1] += y; u[3] += y
+        centred(g, 'SM_House_%04d' % i, x, y, 'house'); out[-1]['kit'] = k
+widths = [int(m) for m in re.findall(r"^\s+\('\w+',\s*\d+,\s*\d+,\s*(\d+),", open(os.path.join(ROOT, 'Tools', 'build_chase.py')).read(), re.M)]
+if 'route' in only:                                             # these sit exactly on the boxes he runs on
+    def fit(name, l, w, top, style, rng, d, kind, **how):
+        g, k = Mesh(), {}; tower(g, block(l, w), d['high'] if d else 0, top, style, rng, inward=True, gear=False, kit=k, **how)
+        if d: stilts(g, d); soffit(g, block(l, w), d['high'])
+        if kind == 'route': edge(g, l, w, top)
+        send(g.save(name), kind); out[-1]['kit'] = k; out[-1]['deck'] = d['high'] if d else 0
+        if d: g = Mesh(); stilts(g, d); send(g.save(name.replace('SM_', 'SM_Hard_')), 'stilts')
     for i, (q, w) in enumerate(zip(data['route'], widths)):
-        rng = random.Random(i + 90); pieces('SM_Route_%02d' % i, 0, 0, 'route', outline=block(q['len'], w), base=0, top=q['top'], style=('grid', 'ribbon', 'grid', 'fins')[i % 4], rng=rng, inward=True, gear=False, lip=0, deck=data['decks'].get('Route_%02d' % i))
-        if q['kind'] in ('wall_l', 'wall_r'): pieces('SM_Wall_%02d' % i, 0, 0, 'wall', outline=block(q['gap'] + 10, 16), base=0, top=data['route'][i - 1]['top'] + 26, style='grid', rng=rng, inward=True, gear=False, lip=0.9, deck=data['decks'].get('Wall_%02d' % i))
-if 'route' in only:
-    source = open(os.path.join(ROOT, 'Tools', 'build_chase.py')).read(); import re
-    widths = [int(m) for m in re.findall(r"^\s+\('\w+',\s*\d+,\s*\d+,\s*(\d+),", source, re.M)]
-    looks = ('grid', 'ribbon', 'grid', 'fins')
-    for i, (q, w) in enumerate(zip(data['route'], widths)):      # these sit exactly on the boxes he runs on
-        rng = random.Random(i + 90); l, g = q['len'], Mesh()
-        tower(g, [(-l / 2, -w / 2), (l / 2, -w / 2), (l / 2, w / 2), (-l / 2, w / 2)], 0, q['top'], looks[i % 4], rng, inward=True, gear=False, lip=0)
-        for x, y, sx, sy in ((0, w / 2 - .15, l, .3), (0, -w / 2 + .15, l, .3), (l / 2 - .15, 0, .3, w - .6), (-l / 2 + .15, 0, .3, w - .6)): g.box(x, y, q['top'], sx, sy, 0.1, 0, METAL)
-        send(g.save('SM_Route_%02d' % i), 'route')
-        if q['kind'] in ('wall_l', 'wall_r'):
-            l2, h2 = q['gap'] + 10, data['route'][i - 1]['top'] + 26; g = Mesh()
-            tower(g, [(-l2 / 2, -8), (l2 / 2, -8), (l2 / 2, 8), (-l2 / 2, 8)], 0, h2, 'grid', rng, inward=True, gear=False, lip=0.9); send(g.save('SM_Wall_%02d' % i), 'wall')
-if 'ground' in only:
-    g = Mesh()
-    for k, r in enumerate(data['roads']):                        # UV0 is (across the road 0 to 1, along it in metres); UV1 is (width, one way)
-        p, run = flip(r['p']), 0.0; g.id = (r['w'] / 32.0, 1.0 if r['oneway'] else 0.0); up = 0.25 + (k % 7) * 0.02; left, right = [], []
-        for i in range(len(p)):
-            a, b = Vector(p[max(0, i - 1)]), Vector(p[min(len(p) - 1, i + 1)]); u = (b - a).normalized() if (b - a).length > 0 else Vector((1, 0)); n = Vector((-u.y, u.x)) * r['w'] / 2
-            c = Vector(p[i]); left.append((c.x + n.x, c.y + n.y)); right.append((c.x - n.x, c.y - n.y))
-        for i in range(1, len(p)):
-            l = math.dist(p[i - 1], p[i]); g.face([(*right[i - 1], up), (*right[i], up), (*left[i], up), (*left[i - 1], up)], ROOF, [(0, run), (0, run + l), (1, run + l), (1, run)]); run += l
-    send(g.save('SM_Roads'), 'roads'); g = Mesh()
-    for w in data['water']:
-        if w['closed']: cap(g, ccw(flip(w['p'][:-1])), 0.15, ROOF)
-    send(g.save('SM_Water'), 'water')
-listing = os.path.join(OUT, 'list.json'); old = {o['name']: o for o in json.load(open(listing))} if os.path.exists(listing) else {}
-old.update({o['name']: o for o in out}); gone = {'%sNear_%03d' % (s, i) for i, b in enumerate(near) if b.get('off') for s in ('SM_', 'SM_Shell_', 'SM_Pane_')}; old = {n: o for n, o in old.items() if n not in gone}; json.dump(list(old.values()), open(listing, 'w'))
+        rng = random.Random(i + 90); fit('SM_Route_%02d' % i, q['len'], w, q['top'], ('grid', 'ribbon', 'grid', 'fins')[i % 4], rng, data['decks'].get('Route_%02d' % i), 'route', lip=0)
+        if q['kind'] in ('wall_l', 'wall_r'): fit('SM_Wall_%02d' % i, q['gap'] + 10, 16, data['route'][i - 1]['top'] + 26, 'grid', rng, data['decks'].get('Wall_%02d' % i), 'wall', lip=0.9)
+if 'solid' in only:
+    """What can be touched, in plain shapes and never drawn: every building of the map, and trunks, posts and roofs along the streets."""
+    street, tiles, T = json.load(open(os.path.join(ROOT, 'Saved', 'Chase', 'streets.json'))), {}, 200; tile = lambda x, y: tiles.setdefault((math.floor(x / T), math.floor(y / T)), Mesh())
+    def post(x, y, r, z, h, n=6):
+        g = tile(x, -y); q = [(x + r * math.cos(math.tau * k / n), -y + r * math.sin(math.tau * k / n)) for k in range(n)]
+        for k in range(n): g.face([(*q[k - 1], z), (*q[k], z), (*q[k], z + h), (*q[k - 1], z + h)], WALL, [(0, 0)] * 4)
+        g.face([(*a, z + h) for a in q], WALL, q)
+    for i, b in enumerate(data['buildings']):
+        if not b.get('off'): p = flip(b['p']); g, h = tile(sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p)), house(i, b, hull=True); n = len(g.v); g.v += h.v; g.f += [tuple(n + v for v in f) for f in h.f]; g.m += h.m; g.uv += h.uv; g.tag += h.tag
+    for x, y, yaw, size, *_ in street['put']['tree']: post(x, y, .34 * size, .15, 4.2)
+    for x, y, *_ in street['put']['lamp']: post(x, y, .10, .15, 8.9, 5)
+    for x, y, z, *_ in street['poles']: post(x, y, .10, z + .15, 5.8, 5)
+    for x, y, yaw, *_ in street['put']['linkway']:
+        a = -math.radians(yaw); g = tile(x, -y); g.box(x, -y, 2.80, 6.04, 3.34, .16, a, METAL, True); [g.box(x + u * math.cos(a) - v * math.sin(a), -y + u * math.sin(a) + v * math.cos(a), .15, .11, .11, 2.65, a, METAL) for u in (-1.5, 1.5) for v in (-1.25, 1.25)]
+    for (tx, ty), g in tiles.items(): centred(g, 'SM_Hard_%d_%d' % (tx + 50, ty + 50), tx * T + T / 2, ty * T + T / 2, 'solid')
+listing = os.path.join(OUT, 'list.json'); old = {} if len(only) > 2 else {o['name']: o for o in json.load(open(listing))}
+old.update({o['name']: o for o in out}); json.dump(list(old.values()), open(listing, 'w'))
 print('CITY', len(out), 'meshes', sum(o['faces'] for o in out), 'faces, biggest', max(o['faces'] for o in out))

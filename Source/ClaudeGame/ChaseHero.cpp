@@ -7,6 +7,9 @@
 #include "ChaseHookPoint.h"
 #include "ChaseMovementComponent.h"
 #include "ChaseMoveTuning.h"
+#include "ChaseCoat.h"
+#include "GroomAsset.h"
+#include "GroomComponent.h"
 #include "ChaseWeather.h"
 #include "ClaudeGame.h"
 #include "Components/CapsuleComponent.h"
@@ -76,6 +79,15 @@ namespace
 	constexpr float StepSpeed = 250.f;			// cm/s; slower steps throw up no water
 	constexpr float StepHeight = 17.f;			// cm from the floor to the foot bone when that foot is down
 	const FName FootBones[] = { TEXT("foot_l"), TEXT("foot_r") };
+	const FName ToeBones[] = { TEXT("ball_l"), TEXT("ball_r") };
+	constexpr float PlowFull = 900.f;			// cm/s of a slide that pushes the water as hard as it can
+	constexpr float PlowStop = 45.f;
+	constexpr float PlowRate = 5.5f;			// drops for each cm a foot slides through a full puddle
+	constexpr float ToeReach = 9.f;				// cm from the ball of the foot to the tip of the shoe
+	constexpr float WaterLevel = -160.f;		// cm; the river and the sea
+	constexpr float SoakDark = 0.45f;			// s from the splash to black
+	constexpr float SoakBack = 0.75f;			// and until he stands on dry ground again
+	constexpr float DryEvery = 0.4f;			// s between two places that are remembered
 	constexpr float StickTurnRate = 170.f;		// degrees per second
 	constexpr int32 ChunkCount = 60;
 	constexpr float ChunkSeconds = 1.1f;
@@ -115,6 +127,7 @@ AChaseHero::AChaseHero(const FObjectInitializer& ObjectInitializer)
 
 	GetCapsuleComponent()->InitCapsuleSize(38.f, 92.f);
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -92.f), FRotator(0.f, -90.f, 0.f));
+	SpawnCollisionHandlingMethod = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;	// the engine's own nudge puts him under the pavement
 	bUseControllerRotationYaw = false;
 
 	CameraArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraArm"));
@@ -157,16 +170,56 @@ AChaseHero::AChaseHero(const FObjectInitializer& ObjectInitializer)
 	Dust->SetCastShadow(false);
 	Dust->SetNumCustomDataFloats(3);			// how solid, which cloud shape, and 1 for a drop
 	Dust->SetStaticMesh(Plane.Object);
+
+	Coat = CreateDefaultSubobject<UChaseCoat>(TEXT("Coat"));
+	Coat->SetupAttachment(RootComponent);
+	Hair = CreateDefaultSubobject<UGroomComponent>(TEXT("Hair"));
+	Hair->SetupAttachment(GetMesh());
+}
+
+void AChaseHero::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	StartTransform = DryPlace = DryPlaceNext = GetActorTransform();		// before BeginPlay: the chase may restart him in its own
 }
 
 void AChaseHero::BeginPlay()
 {
 	Super::BeginPlay();
-	StartTransform = GetActorTransform();
 	if (!Tuning)
 	{
 		UE_LOG(LogChase, Error, TEXT("%s has no Tuning asset. Using the built-in defaults."), *GetName());
 		Tuning = NewObject<UChaseMoveTuning>(this);
+	}
+	if (CoatShape)
+	{
+		Coat->Wear(GetMesh(), CoatShape);
+	}
+	const USkeletalMesh* Body = GetMesh()->GetSkeletalMeshAsset();
+	if (const int32 Head = Body ? Body->GetRefSkeleton().FindBoneIndex(TEXT("head")) : INDEX_NONE; HairGroom && Head != INDEX_NONE)
+	{
+		const FTransform Rest = FAnimationRuntime::GetComponentSpaceTransformRefPose(Body->GetRefSkeleton(), Head);
+		Hair->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("head"));
+		Hair->SetRelativeTransform(FTransform(HairOffset).GetRelativeTransform(Rest));		// his scalp does not move, so the roots can ride on the head bone
+		FHairSimulationSettings& Sway = Hair->SimulationSettings;
+		Sway.bOverrideSettings = true;
+		Sway.SolverSettings.bEnableSimulation = true;
+		Sway.SimulationSetup.bLocalSimulation = true;		// worked out around his head, so sprinting far from the world's centre stays exact
+		Sway.SimulationSetup.LocalBone = TEXT("head");
+		Sway.SimulationSetup.TeleportDistance = 400.f;
+		Sway.SimulationSetup.LinearVelocityScale = HairSpeedShare;
+		Sway.ExternalForces.AirDrag = HairAirDrag;
+		Sway.MaterialConstraints.BendStiffness = HairStiffness;
+		Sway.MaterialConstraints.CollisionRadius = 0.1f;
+		Hair->ResetCollisionComponents();
+		Hair->AddCollisionComponent(GetMesh());
+		Hair->SetGroomAsset(HairGroom);
+		Hair->SetTickGroup(TG_PostUpdateWork);		// after his pose and place are final, or it is drawn a frame behind his head
+		Hair->AddTickPrerequisiteActor(this);
+		for (int32 i = 0; HairMaterial && i < Hair->GetNumMaterials(); ++i)
+		{
+			Hair->SetMaterial(i, HairMaterial);
+		}
 	}
 	ChaseMovement->ApplyTuning(Tuning);
 	ChaseMovement->OnStompLaunch.AddUObject(this, &AChaseHero::HandleStomp);
@@ -378,6 +431,10 @@ void AChaseHero::ReleaseSprint()
 
 void AChaseHero::Restart()
 {
+	if (RestartInstead.IsBound() && RestartInstead.Execute())
+	{
+		return;
+	}
 	ClearMoves();
 	SetActorTransform(StartTransform, false, nullptr, ETeleportType::ResetPhysics);
 	bWaitingToStomp = bStartKneeling;
@@ -753,8 +810,14 @@ void AChaseHero::Tick(float DeltaSeconds)
 	UpdateRope();
 	UpdateDebris(DeltaSeconds);
 	UpdateFootsteps();
+	PlowWater(DeltaSeconds);
+	UpdateSoaking(DeltaSeconds);
 	ShedWater(DeltaSeconds);
 	UpdateDust(DeltaSeconds);
+	const FVector Wind = Weather.IsValid() ? Weather->GetWind() : FVector::ZeroVector;
+	Coat->Follow(DeltaSeconds, Wind);
+	Hair->SimulationSettings.ExternalForces.AirVelocity = Wind;
+	Hair->SimulationSettings.SimulationSetup.LinearVelocityScale = FMath::Min(HairSpeedShare, HairTopSpeed / FMath::Max(1.f, float(GetVelocity().Size())));
 }
 
 void AChaseHero::UpdateCamera(float DeltaSeconds)
@@ -1125,6 +1188,92 @@ void AChaseHero::ShedWater(float DeltaSeconds)
 		Drop.Life = Drop.Kind ? 1.6f : 0.9f;
 		Drop.Seed = FMath::FRand();
 		Puffs.Add(Drop);
+	}
+}
+
+void AChaseHero::PlowWater(float DeltaSeconds)
+{
+	const FVector Motion(ChaseMovement->Velocity.X, ChaseMovement->Velocity.Y, 0.f);
+	const float Speed = Motion.Size();
+	if (!Weather.IsValid() || !ChaseMovement->IsLandSliding() || Speed < PlowStop)
+	{
+		bPlowing = false;
+		return;
+	}
+	const float Floor = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Way = Motion / Speed;
+	const FVector Side(-Way.Y, Way.X, 0.f);
+	const float Power = FMath::Clamp(Speed / PlowFull, 0.f, 1.3f);
+	for (int32 Foot = 0; Foot < UE_ARRAY_COUNT(ToeBones); ++Foot)
+	{
+		FVector Toes = GetMesh()->GetSocketLocation(ToeBones[Foot]) + Way * ToeReach;
+		Toes.Z = Floor;
+		if (!bPlowing)
+		{
+			PlowFrom[Foot] = PlowLast[Foot] = Toes;
+		}
+		Weather->Slide(Foot, PlowFrom[Foot], Toes, Power);
+		// Only water that lies in his way is thrown: a full puddle gives five times what damp roof does.
+		PlowOwed += FVector::Dist2D(Toes, PlowLast[Foot]) * PlowRate * Weather->GetDepth(Toes) / 4.f;
+		for (; PlowOwed >= 1.f; PlowOwed -= 1.f)
+		{
+			// Most of it leaves the shoe at a flat angle, forward and to the side, as water does ahead of a braking tyre.
+			const float Turn = FMath::FRandRange(-1.f, 1.f);
+			const float Ahead = 1.f - 0.55f * FMath::Abs(Turn);
+			FPuff Drop;
+			Drop.Kind = FMath::FRand() < 0.04f ? 0 : 1;
+			Drop.Location = FMath::Lerp(PlowLast[Foot], Toes, FMath::FRand()) + Side * Turn * 6.f + FVector(0.f, 0.f, 1.5f);
+			Drop.Velocity = Way * Speed * Ahead * FMath::FRandRange(1.05f, 1.75f) + Side * Turn * Speed * FMath::FRandRange(0.35f, 0.95f) + FVector(0.f, 0.f, FMath::FRandRange(30.f, 260.f) * FMath::Sqrt(Power));
+			Drop.Size = Drop.Kind ? FMath::Lerp(0.35f, 1.7f, FMath::Pow(FMath::FRand(), 2.f)) : FMath::FRandRange(25.f, 60.f);
+			Drop.Age = 0.f;
+			Drop.Life = Drop.Kind ? 1.2f : 0.5f;
+			Drop.Seed = FMath::FRand();
+			Drop.Floor = Floor;
+			Puffs.Add(Drop);
+		}
+		PlowLast[Foot] = Toes;
+	}
+	bPlowing = true;
+}
+
+void AChaseHero::UpdateSoaking(float DeltaSeconds)
+{
+	const FVector Feet = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	APlayerController* Player = Cast<APlayerController>(Controller);
+	if (SoakTime >= 0.f)
+	{
+		SoakTime += DeltaSeconds;
+		if (SoakTime >= SoakBack)
+		{
+			SoakTime = -1.f;
+			RestartAt(DryPlace);
+			ChaseMovement->StopMovementImmediately();
+			if (Player && Player->PlayerCameraManager)
+			{
+				Player->PlayerCameraManager->StartCameraFade(1.f, 0.f, SoakDark, FLinearColor::Black);
+			}
+		}
+		return;
+	}
+	if (Feet.Z < WaterLevel)
+	{
+		SoakTime = 0.f;
+		if (Weather.IsValid())
+		{
+			BlastWater(FVector(Feet.X, Feet.Y, WaterLevel), 0.8f);
+		}
+		if (Player && Player->PlayerCameraManager)
+		{
+			Player->PlayerCameraManager->StartCameraFade(0.f, 1.f, SoakDark, FLinearColor::Black, false, true);
+		}
+		return;
+	}
+	DryAge += DeltaSeconds;
+	if (ChaseMovement->IsMovingOnGround() && DryAge > DryEvery)
+	{
+		DryAge = 0.f;
+		DryPlace = DryPlaceNext;			// the place before the last one, so he is never put down on the very edge
+		DryPlaceNext = FTransform(FRotator(0.f, GetActorRotation().Yaw, 0.f), GetActorLocation() + FVector(0.f, 0.f, 4.f));
 	}
 }
 

@@ -41,7 +41,10 @@
 - The splash water is a real fluid simulation, made ahead of time in Blender and played back in the game. The water he throws is the water that was on the roof: never add more. The sheet of water on the roof gives the simulation its amount.
 - Every light in the city belongs to a lamp, window, sign, vehicle or lightning. No free-floating fill lights.
 - The low cloud is our own pass (`M_LowCloud`). Unreal's volumetric cloud cost 9 ms and went blocky in lightning.
-- Office rooms are real only on the buildings next to the chase. Windows further off are painted light.
+- Every building within 400 m has real rooms (`FrontReach` in `ChaseCity`). They go up a piece at a time inside a small time allowance per frame, and the flat front goes only when all are there. Further off, windows are painted light.
+- Light inside rooms is worked out from the six ceiling panels in the material (`ROOM_LIGHT`), not traced: traced light arrived late and left the rooms dark, which made whole towers go dark as he came near. Far windows must show the same brightness (`Power` in `M_Glass`).
+- He throws the rope only at real parts of Singapore buildings: the rail under a sky garden and a window-cleaning crane (`grapple_models.py`). The catch points themselves never move.
+- Test one copy of the game at a time, with the editor closed: each copy can take 25 GB.
 - People further than 160 m away are hidden and stop moving. The crowd had cost 2.6 ms.
 - Wind comes in sudden gusts (`ChaseWeather`). Rain, leaves and umbrellas all read the same gust.
 - Measure speed with the editor's own view paused (it took about half of the graphics card), or every number is wrong.

@@ -24,7 +24,7 @@ o['grooms']=[k.get_editor_property('groom_asset').get_path_name() for k in a.get
 a.destroy_actor(); s.remove_object_to_edit(ch); E.delete_asset(D+'/MHC_%s_Head'%N) ; person=o
 # --- hair strips ---
 OUT=SAVED+'Hair/'; os.makedirs(OUT,exist_ok=True); H='/MetaHumanCharacter/Optional/Grooms/GroomAssets/Hair/'
-for n in ('Hair_S_UpdoBuns','Hair_M_BobStraight','Hair_S_Casual','Hair_S_SideSweptFringe','Hair_S_LowPonytail','Hair_S_Clean'):
+for n in ('Hair_S_UpdoBuns','Hair_M_BobStraight','Hair_S_Casual','Hair_S_SideSweptFringe','Hair_S_LowPonytail','Hair_S_Clean','Hair_M_BobSlick','Hair_S_SlickBack','Hair_M_Layered'):
     m=None; names=[a for a in unreal.EditorAssetLibrary.list_assets(H+n,False)]; o[n]=[a.split('.')[-1].replace(n,'') for a in names]
     for l in (1,0,2):
         q=[a for a in names if 'CardsMesh_Group0_LOD%d.'%l in a]

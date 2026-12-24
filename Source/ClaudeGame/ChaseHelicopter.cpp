@@ -52,6 +52,10 @@ AChaseHelicopter::AChaseHelicopter()
 	Model = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Model"));
 	Model->SetupAttachment(Hull);
 	Model->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	GlazingModel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("GlazingModel"));
+	GlazingModel->SetupAttachment(Hull);
+	GlazingModel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	GlazingModel->SetCastShadow(false);
 	RotorModel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("RotorModel"));
 	RotorModel->SetupAttachment(MainRotor);
 	RotorModel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -69,6 +73,20 @@ AChaseHelicopter::AChaseHelicopter()
 	Beam->SetOuterConeAngle(7.f);
 	Beam->SetAttenuationRadius(26000.f);
 	Beam->SetVolumetricScatteringIntensity(0.5f);
+	auto AddLamp = [this](const TCHAR* Name, const FVector& Place, const FLinearColor& Colour, float Candelas)
+	{
+		UPointLightComponent* Lamp = CreateDefaultSubobject<UPointLightComponent>(Name);
+		Lamp->SetupAttachment(Hull);
+		Lamp->SetRelativeLocation(Place);
+		Lamp->SetIntensityUnits(ELightUnits::Candelas);
+		Lamp->SetIntensity(Candelas);
+		Lamp->SetLightColor(Colour);
+		Lamp->SetAttenuationRadius(350.f);
+		Lamp->SetSourceRadius(6.f);
+		return Lamp;
+	};
+	Dash = AddLamp(TEXT("Dash"), FVector(185.f, 0.f, 5.f), FLinearColor(0.45f, 0.78f, 1.f), 2.5f);
+	Cabin = AddLamp(TEXT("Cabin lamp"), FVector(-10.f, 0.f, 85.f), FLinearColor(1.f, 0.72f, 0.42f), 5.f);
 	Tail = CreateDefaultSubobject<UPointLightComponent>(TEXT("TailLight"));
 	Tail->SetupAttachment(Hull);
 	Tail->SetRelativeLocation(FVector(-900.f, 0.f, 220.f));
@@ -110,6 +128,7 @@ void AChaseHelicopter::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 	Model->SetStaticMesh(HullMesh);
+	GlazingModel->SetStaticMesh(GlazingMesh);
 	RotorModel->SetStaticMesh(RotorMesh);
 	TailRotorModel->SetStaticMesh(TailRotorMesh);
 	for (UStaticMeshComponent* Part : BodyParts)

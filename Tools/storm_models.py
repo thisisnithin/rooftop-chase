@@ -108,13 +108,14 @@ blades('SM_Rotor', 4, 5.4, .30, .05, 'z'); blades('SM_TailRotor', 2, .95, .16, .
 
 # --- rain and splashes ---------------------------------------------------------
 # Tiny squares. The material throws each one to its place: UV0 is the corner, UV1 and UV2 the drop's own place from 0 to 1 and a random number.
-def drops(name, n):
+def drops(name, n, each=1):        # each: drops that share one place and one moment, thrown up by the same raindrop
     g, a, b, c = Mesh(['Water']), [], [], []
     for i in range(n):
-        x, y, z, w = (random.random() for _ in range(4)); g.add([(-.01, 0, 0), (.01, 0, 0), (.01, 0, .02), (-.01, 0, .02)], [(0, 1, 2, 3)], 0)
+        if i % each == 0: x, y, z = (random.random() for _ in range(3))
+        w = random.random(); u, v = i % 200 * .05, i // 200 * .05; g.add([(u - .01, v, 0), (u + .01, v, 0), (u + .01, v, .02), (u - .01, v, .02)], [(0, 1, 2, 3)], 0)      # side by side: thousands in one spot choke the importer
         a += [(0, 0), (1, 0), (1, 1), (0, 1)]; b += [(x, y)] * 4; c += [(z, w)] * 4
     g.save(name, [a, b, c])
-drops('SM_Rain', 16000); drops('SM_Splashes', 5000)
+drops('SM_Rain', 16000); drops('SM_Splashes', 35000, 7)
 
 g, a = Mesh(['Bolt']), []                                                                                  # a lightning bolt, 900 m tall, with forks that thin out
 rb = random.Random(11)

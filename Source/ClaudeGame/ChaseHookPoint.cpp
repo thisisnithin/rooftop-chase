@@ -1,11 +1,13 @@
 #include "ChaseHookPoint.h"
+#include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
 {
-	constexpr float BlockSize = 1.1f;		// metres
+	constexpr float DimLamp = 25.f;			// cd
+	constexpr float LitLamp = 260.f;
 	constexpr float LitScale = 1.6f;
 	constexpr float CableThickness = 0.12f;	// metres
 }
@@ -20,11 +22,30 @@ AChaseHookPoint::AChaseHookPoint()
 	Block->SetupAttachment(RootComponent);
 	Block->SetStaticMesh(Sphere.Object);
 	Block->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Block->SetRelativeScale3D(FVector(BlockSize));
+	Block->SetRelativeScale3D(FVector(BulbSize));
 	Cable = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Cable"));
 	Cable->SetupAttachment(RootComponent);
 	Cable->SetStaticMesh(Cylinder.Object);
 	Cable->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Lamp = CreateDefaultSubobject<UPointLightComponent>(TEXT("Lamp"));
+	Lamp->SetupAttachment(Block);
+	Lamp->SetIntensityUnits(ELightUnits::Candelas);
+	Lamp->SetIntensity(DimLamp);
+	Lamp->SetLightColor(FLinearColor(1.f, 0.55f, 0.12f));
+	Lamp->SetAttenuationRadius(2500.f);
+	Lamp->SetVisibility(false);
+}
+
+void AChaseHookPoint::MakeLamp(float Size, float Up, UMaterialInterface* Glow)
+{
+	BulbSize = Size;
+	Block->SetRelativeScale3D(FVector(Size));
+	Block->SetRelativeLocation(FVector(0.f, 0.f, Up));
+	Block->SetMaterial(0, Glow);
+	Block->SetCastShadow(false);
+	CableLength = 0.f;
+	Cable->SetVisibility(false);
+	Lamp->SetVisibility(true);
 }
 
 void AChaseHookPoint::OnConstruction(const FTransform& Transform)
@@ -37,5 +58,6 @@ void AChaseHookPoint::OnConstruction(const FTransform& Transform)
 
 void AChaseHookPoint::SetLit(bool bLit)
 {
-	Block->SetRelativeScale3D(FVector(bLit ? BlockSize * LitScale : BlockSize));
+	Block->SetRelativeScale3D(FVector(bLit ? BulbSize * LitScale : BulbSize));
+	Lamp->SetIntensity(bLit ? LitLamp : DimLamp);
 }

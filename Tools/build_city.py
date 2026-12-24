@@ -6,16 +6,17 @@ EAL, MEL = unreal.EditorAssetLibrary, unreal.MaterialEditingLibrary
 EAS, LES = unreal.get_editor_subsystem(unreal.EditorActorSubsystem), unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 AT, V, R, C = unreal.AssetToolsHelpers.get_asset_tools(), unreal.Vector, unreal.Rotator, unreal.LinearColor
 SAVED = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()) + 'Chase/'
+CONTENT = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir())
 ROOT, MATS = '/Game/Krrish/City', '/Game/Krrish/City/Materials/'
 FORCE = globals().get('REIMPORT', ())            # names of models to bring in again
-KIT_ONLY = globals().get('KIT_ONLY')            # names, to put together only these buildings from pieces
 rng = random.Random(8)
 mat = lambda n: unreal.load_asset(MATS + n)
-SLOTS = {'Wall': 'M_Wall', 'Glass': 'M_Glass', 'Roof': 'M_WetRoof', 'Metal': 'M_Metal', 'Glow': 'M_Glow', 'Paint': 'M_GearPaint', 'Dark': 'M_HeliDark', 'Lamp': 'M_Lamp', 'Water': 'M_Rain'}
+SLOTS = {'Front': 'M_Wall', 'FrontMetal': 'M_Metal', 'Wall': 'M_Wall', 'Glass': 'M_Glass', 'Roof': 'M_WetRoof', 'Metal': 'M_Metal', 'Glow': 'M_Glow', 'Paint': 'M_GearPaint', 'Dark': 'M_HeliDark', 'Lamp': 'M_Lamp', 'Water': 'M_Rain'}
 
-def bring(files, folder, nanite=True, own=None):
-    """Import FBX files that are not in the project yet, and give each slot its material."""
-    want = [f for f in files if os.path.basename(f)[:-4] in FORCE or not EAL.does_asset_exist(folder + '/' + os.path.basename(f)[:-4])]; tasks = []
+def bring(files, folder, nanite=True, own=None, solid=False):
+    """Import FBX files that are not in the project yet or were made again since, and give each slot its material. solid: he can touch every triangle of it."""
+    here = lambda f: folder + '/' + os.path.basename(f)[:-4]; disk = lambda f: CONTENT + here(f)[6:] + '.uasset'
+    want = [f for f in files if os.path.basename(f)[:-4] in FORCE or not EAL.does_asset_exist(here(f)) or os.path.exists(disk(f)) and os.path.getmtime(disk(f)) < os.path.getmtime(f)]; tasks = []
     for f in want:
         o = unreal.FbxImportUI(); o.import_mesh, o.import_materials, o.import_textures, o.import_as_skeletal, o.import_animations = True, False, False, False, False
         o.mesh_type_to_import = unreal.FBXImportType.FBXIT_STATIC_MESH; s = o.static_mesh_import_data
@@ -27,24 +28,29 @@ def bring(files, folder, nanite=True, own=None):
         m = unreal.load_asset(folder + '/' + os.path.basename(f)[:-4])
         for i, s in enumerate(m.get_editor_property('static_materials')):
             m.set_material(i, mat((own or {}).get(str(s.material_slot_name)) or SLOTS[str(s.material_slot_name)]))
+        if solid: q = m.get_editor_property('body_setup'); q.set_editor_property('collision_trace_flag', unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE); q.set_editor_property('double_sided_geometry', True)
         EAL.save_loaded_asset(m, False)
     return len(want)
 
 listing = {o['name']: o for o in json.load(open(SAVED + 'City/list.json'))}; new = 0
-new += bring([SAVED + 'City/%s.fbx' % n for n, o in listing.items() if o['kind'] not in ('roads', 'water', 'pane')], ROOT + '/Buildings')
-new += bring([SAVED + 'City/SM_Roads.fbx'], ROOT + '/Buildings', False, {k: 'M_Road' for k in SLOTS}); new += bring([SAVED + 'City/SM_Water.fbx'], ROOT + '/Buildings', False, {k: 'M_Water' for k in SLOTS})
-new += bring([SAVED + 'City/%s.fbx' % n for n, o in listing.items() if o['kind'] == 'pane'], ROOT + '/Kit', False, {'Glass': 'M_Pane'})
+ground = json.load(open(SAVED + 'Ground/ground.json')); street = json.load(open(SAVED + 'streets.json'))
+new += bring([SAVED + 'City/%s.fbx' % n for n, o in listing.items() if o['kind'] in ('house', 'route', 'wall')], ROOT + '/Buildings')
+new += bring([SAVED + 'City/%s.fbx' % n for n, o in listing.items() if o['kind'] in ('solid', 'stilts')], ROOT + '/Solid', False, {k: 'M_Nothing' for k in SLOTS}, True)
+new += bring([SAVED + 'Ground/%s.fbx' % o['name'] for o in ground], ROOT + '/Ground', False, {'Asphalt': 'M_Asphalt', 'Paving': 'M_Footway', 'Plaza': 'M_Plaza', 'Grass': 'M_Grass', 'Kerb': 'M_Kerb', 'Quay': 'M_Quay', 'White': 'M_PaintWhite', 'Yellow': 'M_PaintYellow', 'Water': 'M_Water', 'Steel': 'M_LinkMetal'}, True)
 KIT = {'Concrete': 'M_KitConcrete', 'Frame': 'M_KitFrame', 'Rubber': 'M_KitRubber', 'Cloth': 'M_RoomCloth', **{k: 'M_Room' + k for k in ('Paint', 'Carpet', 'Tiles', 'Light', 'Wood', 'White', 'Black', 'Screen', 'Leaf', 'Colour')}}
-styles = {'grid': (2.4, 3.6, 2, .95, 1.25), 'ribbon': (3.6, 3.8, 1, .25, 1.55), 'fins': (1.8, 3.7, 3, .40, .55), 'curtain': (1.6, 3.9, 3, .10, .22), 'house': (2.2, 3.4, 2, 1.10, 1.50)}      # bay, floor, windows to a room, pier, band
-new += bring([SAVED + 'Kit/SM_%s.fbx' % n for n in ['Bay_' + s for s in styles] + ['Room_%d' % k for k in range(5)] + ['Room_Off', 'Blind', 'StreetLamp']], ROOT + '/Kit', True, KIT)
+STYLES = ('grid', 'ribbon', 'fins', 'curtain', 'house')
+new += bring([SAVED + 'Kit/SM_%s.fbx' % n for n in ['Bay_' + s for s in STYLES] + ['Room_%d' % k for k in range(8)] + ['Blind', 'StreetLamp', 'Signal', 'SignalArm']], ROOT + '/Kit', True, {**KIT, 'Red': 'M_SignalRed', 'Amber': 'M_SignalAmber', 'Green': 'M_SignalGreen'}); new += bring([SAVED + 'Kit/SM_PaneSheet.fbx'], ROOT + '/Kit', False, {'Glass': 'M_Pane'})
 props = ['SM_WaterTank', 'SM_Chiller', 'SM_StairRoom', 'SM_Pipes', 'SM_Aerial', 'SM_RoofLamp', 'SM_Sign']
 new += bring([SAVED + 'Models/%s.fbx' % n for n in props], ROOT + '/Props', True, {'Glow': 'M_Lamp'})
-new += bring([SAVED + 'Models/%s.fbx' % n for n in ('SM_Helicopter', 'SM_Rotor', 'SM_TailRotor')], ROOT + '/Helicopter', False, {'Paint': 'M_HeliPaint', 'Glass': 'M_HeliGlass'})
+new += bring([SAVED + 'Models/%s.fbx' % n for n in ('SM_SkyGarden', 'SM_FacadeCrane')], ROOT + '/Props', True, {'White': 'M_CopterPearl', 'Steel': 'M_CopterSteel', 'Dark': 'M_CopterRubber', 'Yellow': 'M_CopterHoney', 'Lamp': 'M_LinkLight', 'Stone': 'M_KitConcrete', 'Soil': 'M_Grass'}, True)      # grapple_models.py
+COPTER = {**{k: 'M_Copter' + k for k in 'Petrol Pearl Flame Honey Rubber Carbon Blade Alloy Steel Nickel Grip Seat Webbing Hot BlueHeat Red Ice Jade'.split()}, 'Glass': 'M_CarLens'}
+new += bring([SAVED + 'Helicopter/split/SM_Airframe.fbx'], ROOT + '/Helicopter', True, COPTER); new += bring([SAVED + 'Helicopter/%s.fbx' % n for n in ('SM_Rotor', 'SM_TailRotor')], ROOT + '/Helicopter', True, {**COPTER, 'Jade': 'M_CopterHoney', 'Red': 'M_CopterFlame'}); new += bring([SAVED + 'Helicopter/split/SM_Glazing.fbx'], ROOT + '/Helicopter', False, COPTER)
 new += bring([SAVED + 'Models/%s.fbx' % n for n in ('SM_Rain', 'SM_Splashes', 'SM_Bolt')], ROOT + '/Weather', False, {'Bolt': 'M_Bolt'}); new += bring([SAVED + 'Models/SM_Chunk.fbx'], ROOT + '/Weather', True, {'Concrete': 'M_KitConcrete'})
 
 water = {k: sorted(n[:-4] for n in os.listdir(SAVED + 'Water/' + k) if n.endswith('.fbx')) for k in ('step', 'blast')}
 for k, names in water.items(): new += bring([SAVED + 'Water/%s/%s.fbx' % (k, n) for n in names], ROOT + '/Weather/' + k.title(), False, {'SimWater': 'M_SimWater'})
-new += bring([SAVED + 'Models/SM_%s.fbx' % n for n in ('Car', 'Taxi', 'Suv', 'Van', 'Bus')], ROOT + '/Traffic', True, {**{k: 'M_Car' + k for k in ('Paint', 'Glass', 'Dark', 'Trim', 'Head', 'Tail', 'Sign', 'Cabin')}, 'Left': 'M_CarSignalLeft', 'Right': 'M_CarSignalRight'})
+AUTO = {**{k: 'M_Car' + k for k in 'Paint Gloss Dark Seal Chrome Bucket Head Day Tail Red Sign Plate Ink Tyre Rim Disc Cabin Seat Skin Dash Led Tube Pole Floor Glass Lens'.split()}, 'Left': 'M_CarSignalLeft', 'Right': 'M_CarSignalRight'}; CARS = ('Car', 'Taxi', 'Suv', 'Van', 'Bus')
+new += bring([SAVED + 'Models/SM_%s.fbx' % n for n in CARS], ROOT + '/Traffic', True, AUTO); new += bring([SAVED + 'Models/SM_%s_Glass.fbx' % n for n in CARS], ROOT + '/Traffic', False, AUTO)
 
 new += bring([SAVED + 'Models/SM_Linkway.fbx'], ROOT + '/Kit', True, {'Metal': 'M_LinkMetal', 'Light': 'M_LinkLight', 'Concrete': 'M_Paving'})
 new += bring([SAVED + 'Models/SM_Umbrella.fbx'], ROOT + '/Kit', False, {'Umbrella': 'M_Umbrella', 'Metal': 'M_LinkMetal', 'Handle': 'M_PersonShoe'})
@@ -62,56 +68,44 @@ def put(mesh, x, y, z, yaw=0, folder='Buildings', scale=(1, 1, 1), solid=False, 
     a = EAS.spawn_actor_from_class(unreal.StaticMeshActor, V(x * 100, y * 100, z * 100), R(roll=0, pitch=0, yaw=yaw)); c = a.static_mesh_component; c.set_static_mesh(mesh)
     c.set_collision_enabled(unreal.CollisionEnabled.QUERY_AND_PHYSICS if solid else unreal.CollisionEnabled.NO_COLLISION)
     a.set_actor_scale3d(V(*scale)); a.set_actor_label(mesh.get_name()); a.set_folder_path(OWN + '/' + folder); count += 1; return a
-def lamp(x, y, z, colour, cd, reach, folder='Lights'):
+def lamp(x, y, z, colour, cd, reach, folder='Lights', haze=1.0):
     a = EAS.spawn_actor_from_class(unreal.PointLight, V(x * 100, y * 100, z * 100)); l = a.point_light_component; l.set_mobility(unreal.ComponentMobility.MOVABLE)
     l.set_editor_property('intensity_units', unreal.LightUnits.CANDELAS); l.set_editor_property('intensity', cd); l.set_editor_property('light_color', colour.to_rgbe() if hasattr(colour, 'to_rgbe') else colour); l.set_editor_property('attenuation_radius', reach * 100)
-    l.set_editor_property('source_radius', 12); l.set_editor_property('volumetric_scattering_intensity', 1.0); a.set_folder_path(OWN + '/' + folder); return a
+    l.set_editor_property('source_radius', 12); l.set_editor_property('volumetric_scattering_intensity', haze); a.set_folder_path(OWN + '/' + folder); return a
 mesh = lambda n, f='Buildings': unreal.load_asset('%s/%s/%s' % (ROOT, f, n))
 
+# --- the ground, every building, and the plain shapes that make them solid -------------------------------------
+for o in ground: a = put(mesh(o['name'], 'Ground'), *o['at'], folder='Ground', solid=o['kind'] in ('Ground', 'Rail')); o['kind'] == 'Paint' and a.static_mesh_component.set_cast_shadow(False)
+town = EAS.spawn_actor_from_class(unreal.ChaseCity, V(0, 0, 0)); town.set_actor_label('City'); town.set_folder_path(OWN)
+for k, v in dict(bays=[mesh('SM_Bay_' + n, 'Kit') for n in STYLES], rooms=[mesh('SM_Room_%d' % n, 'Kit') for n in range(8)], blind=mesh('SM_Blind', 'Kit'), pane=mesh('SM_PaneSheet', 'Kit'), nothing=mat('M_Nothing')).items(): town.set_editor_property(k, v)
+def building(name, x, y, yaw, folder):
+    a, k = put(mesh(name), x, y, 0, yaw, folder), listing[name]['kit']
+    town.add_house(a.static_mesh_component, a.get_actor_transform(), k['style'], k['seed'], bool(k['home']), k['base'], k['floor'], k['floors'], k['thin'], [float(v) for q in k['sides'] for v in q])
+def hard(name, x, y, yaw=0): a = put(mesh(name, 'Solid'), x, y, 0, yaw, 'Solid', solid=True); a.set_actor_hidden_in_game(True); a.static_mesh_component.set_visibility(False); a.static_mesh_component.set_editor_property('visible_in_ray_tracing', False)
 for n, o in listing.items():
-    if o['kind'] in ('near', 'far', 'roads', 'water') and n not in {q['of'] for q in listing.values() if q['kind'] == 'shell' and (not KIT_ONLY or q['of'] in KIT_ONLY)}: put(mesh(n), *o['at'], folder=o['kind'].title())
-
-# --- buildings put together from pieces ------------------------------------------------------------------------
-heap, kits = {}, {o['of']: o for o in listing.values() if o['kind'] == 'shell' and (not KIT_ONLY or o['of'] in KIT_ONLY)}
-def add(piece, place, look):
-    a = heap.setdefault(piece, ([], [])); a[0].append(place); a[1].extend(look)
-def assemble(name, x, y, z, yaw):
-    k = kits[name]['kit']; bay, floor, span, pier, band = styles[k['style']]; r = random.Random(name); tall = k['floor'] / floor; co, si = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
-    for n in ('SM_Shell_', 'SM_Pane_'):
-        a = put(mesh(name.replace('SM_', n), 'Buildings' if 'Shell' in n else 'Kit'), x, y, z, yaw, 'Pieces')
-        if 'Pane' in n: a.static_mesh_component.set_cast_shadow(False); a.static_mesh_component.set_editor_property('visible_in_ray_tracing', False)
-    busy, warm = r.uniform(.22, .5), r.choice((.1, .25, .45, .75))
-    for ax, ay, bx, by, n in k['sides']:
-        l = math.dist((ax, ay), (bx, by)); ux, uy = (bx - ax) / l, (by - ay) / l; w = l / n; turn = R(roll=0, pitch=0, yaw=yaw + math.degrees(math.atan2(uy, ux)))
-        def at(u, up): px, py = ax + ux * u, ay + uy * u; return V((x + px * co - py * si) * 100, (y + px * si + py * co) * 100, (z + k['base'] + up) * 100)
-        first = min(n // 3, math.ceil(5.5 / w)) if l > 12 else 0; rooms = max(1, round((n - first) / span)); wide = (l - first * w) / rooms        # the front round the corner already fills the first windows
-        for f in range(k['floors']):
-            up = f * k['floor']; whole = r.random()
-            for i in range(n): add('Bay_' + k['style'], unreal.Transform(at(i * w, up), turn, V(w / bay, k['thin'], tall)), (k['seed'], 0, 0, r.random()))
-            i = 0
-            while i < rooms:
-                lit = r.random() < (busy if whole < .8 else .9 if whole < .87 else .04); kind = r.choice((0, 0, 0, 1, 1, 2, 3, 4)); run = min(rooms - i, r.randrange(2, 7) if kind < 2 else 1); lamp_, hue = r.uniform(.55, 1.1), min(1, max(0, warm + r.uniform(-.15, .15)))
-                for j in range(i, i + run):
-                    own = r.random(); u0 = first * w + j * wide; add('Room_%d' % kind if lit else 'Room_Off', unreal.Transform(at(u0, up), turn, V(wide / 4.8, 1, k['floor'] / 3.6)), (k['seed'], lamp_ if lit else 0, hue, own))
-                    if lit and r.random() < .4:
-                        drop = r.uniform(.15, .95) * (k['floor'] - band * tall); m = max(1, round(wide / w))
-                        for q in range(m): add('Blind', unreal.Transform(at(u0 + q * w + pier / 2 * w / bay, up + k['floor'] - .04), turn, V(w * (1 - pier / bay), 1, drop)), (k['seed'], 0, 0, own))
-                i += run
-for n, o in listing.items():
-    if o['kind'] == 'near' and n in kits: assemble(n, *o['at'], 0)
+    if o['kind'] == 'house': building(n, *o['at'][:2], 0, 'Houses')
+    if o['kind'] == 'solid': hard(n, *o['at'][:2])
+heap = {}
+def add(piece, place, look): a = heap.setdefault(piece, ([], [])); a[0].append(place); a[1].extend(look)
 cube = unreal.load_asset('/Engine/BasicShapes/Cube'); xs, ys = [p[0] for p in city['line']], [p[1] for p in city['line']]
 mx, my = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-ground = put(cube, mx, my, -1, folder='Far', scale=(6000, 6000, 2), solid=True); ground.static_mesh_component.set_material(0, mat('M_Street')); ground.set_actor_label('Street')
+far = put(cube, mx, my, -7, folder='Ground', scale=(9000, 9000, 2), solid=True); far.static_mesh_component.set_material(0, mat('M_Street')); far.set_actor_label('Beyond')      # past the edge of the map, lost in the rain
 
 # --- the buildings he runs on: same boxes, real skins, gear along the edges only ---------------------------
-def stand(n, x, y, yaw): assemble(n, x, y, 0, yaw) if n in kits else put(mesh(n), x, y, 0, yaw, 'Route')
+def stand(n, x, y, yaw):
+    building(n, x, y, yaw, 'Route')
+    if n.replace('SM_', 'SM_Hard_') in listing: hard(n.replace('SM_', 'SM_Hard_'), x, y, yaw)
+def lift(box, high):
+    """Where a street runs under it, his box starts at the ceiling. Its top and sides stay where they were."""
+    l, s = box.get_actor_location(), box.get_actor_scale3d(); top = l.z + s.z * 50
+    if high: box.set_actor_scale3d(V(s.x, s.y, top / 100 - high)); box.set_actor_location(V(l.x, l.y, (top + high * 100) / 2), False, False)
 tag = unreal.Name('Roof'); WARM, WHITE, RED = unreal.Color(r=255, g=204, b=148), unreal.Color(r=205, g=228, b=255), unreal.Color(r=255, g=40, b=24)
 gear = {n: mesh(n, 'Props') for n in props}; sizes = {'SM_WaterTank': 1.6, 'SM_Chiller': 1.5, 'SM_StairRoom': 1.8, 'SM_Pipes': .9}
 for i, q in enumerate(plan):
     box = boxes['Roof_%d_%s' % (i, q['kind'])]; loc, s, yaw = box.get_actor_location(), box.get_actor_scale3d(), box.get_actor_rotation().yaw
-    box.static_mesh_component.set_editor_property('visible', False); box.set_editor_property('tags', [tag]); stand('SM_Route_%02d' % i, loc.x / 100, loc.y / 100, yaw)
+    box.static_mesh_component.set_editor_property('visible', False); box.set_editor_property('tags', [tag]); stand('SM_Route_%02d' % i, loc.x / 100, loc.y / 100, yaw); lift(box, listing['SM_Route_%02d' % i]['deck'])
     if 'Wall_%d' % i in boxes:
-        w = boxes['Wall_%d' % i]; w.static_mesh_component.set_editor_property('visible', False); wl = w.get_actor_location(); stand('SM_Wall_%02d' % i, wl.x / 100, wl.y / 100, yaw)
+        w = boxes['Wall_%d' % i]; w.static_mesh_component.set_editor_property('visible', False); wl = w.get_actor_location(); stand('SM_Wall_%02d' % i, wl.x / 100, wl.y / 100, yaw); lift(w, listing['SM_Wall_%02d' % i]['deck'])
     co, si, top, half, wide = math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), q['top'], s.x / 2, s.y / 2
     at = lambda u, v: (loc.x / 100 + u * co - v * si, loc.y / 100 + u * si + v * co)
     u = -half + 14
@@ -121,126 +115,76 @@ for i, q in enumerate(plan):
         u += rng.uniform(9, 15)
     if i % 2: put(gear['SM_Aerial'], *at(rng.uniform(-half * .4, half * .4), rng.choice((-1, 1)) * (wide - .5)), top, yaw, 'Gear')
     for k, (u, v) in enumerate(((-half + 5, wide - .6), (half - 5, -wide + .6), (half - 5, wide - .6), (-half + 5, -wide + .6), (0, rng.choice((-1, 1)) * (wide - .6)))):
-        x, y = at(u, v); a = put(gear['SM_RoofLamp'], x, y, top, yaw, 'Gear'); lamp(x, y, top + 1.5, WARM if i % 3 else WHITE, 260, 38)
+        x, y = at(u, v); a = put(gear['SM_RoofLamp'], x, y, top, yaw, 'Gear'); lamp(x, y, top + 1.5, WARM if i % 3 else WHITE, 170, 38, haze=.18)      # he lands right beside these: more haze than this and the picture turns white
     if i in (2, 5, 9, 12, 16, 19, 23):                       # a big lit sign facing him, off to the side
         x, y = at(half * .3, wide - .9); a = put(gear['SM_Sign'], x, y, top, yaw + 40 * (1 if i % 2 else -1) + 90, 'Gear', (1, 1, 1))
-        name = 'MI_Sign%d' % (i % 4); path = MATS + name; tint = (C(1, .10, .06), C(.10, .55, 1), C(1, .45, .08), C(.15, 1, .65))[i % 4]
-        mi = unreal.load_asset(path) if EAL.does_asset_exist(path) else AT.create_asset(name, MATS[:-1], unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-        MEL.set_material_instance_parent(mi, mat('M_Lamp')); MEL.set_material_instance_vector_parameter_value(mi, 'Tint', tint); MEL.set_material_instance_scalar_parameter_value(mi, 'Power', 4); EAL.save_loaded_asset(mi, False)
-        slot = [str(k.material_slot_name) for k in gear['SM_Sign'].get_editor_property('static_materials')].index('Glow'); a.static_mesh_component.set_material(slot, mi)
-        lamp(x, y, top + 3.6, unreal.Color(r=int(255 * min(1, tint.r)), g=int(255 * tint.g), b=int(255 * tint.b)), 260, 34)
+        tint = (C(1, .22, .16), C(.16, .48, 1), C(1, .50, .14), C(.14, .80, .52))[i % 4]
+        slot = [str(k.material_slot_name) for k in gear['SM_Sign'].get_editor_property('static_materials')].index('Glow'); a.static_mesh_component.set_material(slot, mat('M_Sign%d' % (i % 4)))
+        lamp(x, y, top + 3.6, unreal.Color(r=int(255 * min(1, tint.r)), g=int(255 * tint.g), b=int(255 * tint.b)), 200, 34, haze=.4)
 
-# --- finished streets: kerb, wet paving, rain trees and shrubs, a covered linkway on one side, people under umbrellas ---------
-STREETS = []                                      # from, to, width of the road: every straight stretch of map road close to the chase
-for q in city['roads']:
-    if q['bridge']: continue
-    for a, b in zip(q['p'], q['p'][1:]):
-        if math.dist(a, b) > 28 and min(math.dist(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), (c[0] + (d[0] - c[0]) * k / 8, c[1] + (d[1] - c[1]) * k / 8)) for c, d in zip(city['line'], city['line'][1:]) for k in range(9)) < 48: STREETS.append((a, b, q['w']))
-PAVE, walks, linklamps, planted, roofed, lit = 11.0, [], 0, [], [], []; r = random.Random(21)
-def crossing(x, y, a, b):
-    """Is this on another road?"""
-    for q in city['roads']:
-        for c, d in zip(q['p'], q['p'][1:]):
-            if {(round(c[0], 1), round(c[1], 1)), (round(d[0], 1), round(d[1], 1))} == {(round(a[0], 1), round(a[1], 1)), (round(b[0], 1), round(b[1], 1))}: continue
-            l2 = math.dist(c, d) ** 2 or 1; t = min(1, max(0, ((x - c[0]) * (d[0] - c[0]) + (y - c[1]) * (d[1] - c[1])) / l2))
-            if math.dist((x, y), (c[0] + (d[0] - c[0]) * t, c[1] + (d[1] - c[1]) * t)) < q['w'] / 2: return True
-    return False
-def beside(p, a, b):
-    t = max(0, min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (math.dist(a, b) ** 2 or 1))); return math.dist(p, (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
-def within(q, p):
-    hit = False
-    for i in range(len(p)):
-        (x1, y1), (x2, y2) = p[i - 1], p[i]
-        if (y1 > q[1]) != (y2 > q[1]) and q[0] < (x2 - x1) * (q[1] - y1) / (y2 - y1) + x1: hit = not hit
-    return hit
-outlines = [(p, sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p)) for p in city['solid'] + [b['p'] for b in city['buildings'] if b['d'] < 130 and not b.get('off')]]; outlines = [(p, x, y, max(math.dist(q, (x, y)) for q in p)) for p, x, y in outlines]
-decked = [p for p in [q for q in city['solid'] if any(within(o, q) for d in city['decks'].values() for o in d['world'])] + [b['p'] for b in city['buildings'] if 'deck' in b]]
-def room(x, y):
-    """Metres to the nearest building; 0 inside one."""
-    best = 99
-    for p, cx, cy, far in outlines:
-        if math.dist((x, y), (cx, cy)) > far + 12: continue
-        if within((x, y), p): return 0
-        best = min(best, min(beside((x, y), p[i - 1], p[i]) for i in range(len(p))))
-    return best
-# under the void decks: a light fitting in the ceiling every 8 m, every other one a real light
-decklamps = 0; posts = [tuple(q) for d in list(city['decks'].values()) + [b['deck'] for b in city['buildings'] if 'deck' in b] for q in d['world']]
-for d in list(city['decks'].values()) + [b['deck'] for b in city['buildings'] if 'deck' in b]:
+# --- what lines the streets, all over the map (ground_plan.py) ---------------------------------------------------
+r = random.Random(21); PATH = .15; FAR = 45000        # cm from the camera at which a street lamp stops lighting anything; its glow stays
+def sleepy(l, far=FAR): l.set_editor_property('max_draw_distance', far); l.set_editor_property('max_distance_fade_range', far * .25); return l
+for kind, name in (('tree', 'RainTree_%d'), ('hedge', 'Hedge'), ('tropic', 'Tropic'), ('linkway', 'Linkway')):
+    for x, y, yaw, size, k, away in street['put'][kind]: add(name % k if '%' in name else name, unreal.Transform(V(x * 100, y * 100, PATH * 100), R(roll=0, pitch=0, yaw=yaw), V(size, size, size)), (0, 0, 0, r.random()))
+for k, (x, y, yaw, size, _, away) in enumerate(street['put']['linkway']):
+    if k % 2: sleepy(lamp(x, y, 2.75, unreal.Color(r=255, g=224, b=184), 60, 11, 'Lamps').point_light_component, 16000)
+for x, y, yaw, wide, _, away, lx, ly in street['put']['lamp']:
+    add('StreetLamp', unreal.Transform(V(x * 100, y * 100, PATH * 100), R(roll=0, pitch=0, yaw=yaw), V(1, 1, 1)), (0, 1, 1, r.random())); sleepy(lamp(lx, ly, 8.6, unreal.Color(r=255, g=188, b=118), 420, 30, 'Lamps').point_light_component)
+for x, y, z, yaw, k, arm in street['poles']: add('SignalArm' if arm else 'Signal', unreal.Transform(V(x * 100, y * 100, z * 100), R(roll=0, pitch=0, yaw=yaw), V(1, 1, 1)), (*street['signals'][k][:3], r.random()))
+# --- where he throws his rope: a sky garden off two towers, and a window-cleaning crane on a terrace (grapple_models.py) ---
+for a in EAS.get_all_level_actors():
+    if a.get_actor_label().startswith(('CraneMast_', 'CraneArm_')): EAS.destroy_actor(a)      # the plain boxes of the grey version
+hooks = sorted((a for a in EAS.get_all_level_actors() if isinstance(a, unreal.ChaseHookPoint)), key=lambda a: int(a.get_actor_label().split('_')[1])); assert len(hooks) == 2, len(hooks)
+for hook, name in zip(hooks, ('SM_SkyGarden', 'SM_FacadeCrane')):
+    l, yaw = hook.get_actor_location(), plan[int(hook.get_actor_label().split('_')[1])]['yaw']; co, si = math.cos(math.radians(yaw)), math.sin(math.radians(yaw)); hx, hy, hz = l.x / 100, l.y / 100, l.z / 100
+    put(mesh(name, 'Props'), hx, hy, hz, yaw, 'Rope points', solid=True); hook.make_lamp(.22, 52, mat('M_Lamp')); at = lambda u, v: (hx + u * co - v * si, hy + u * si + v * co)
+    def grow(piece, u, v, up, size): x, y = at(u, v); add(piece, unreal.Transform(V(x * 100, y * 100, (hz + up) * 100), R(roll=0, pitch=0, yaw=r.uniform(0, 360)), V(size, size, size)), (0, 0, 0, r.random()))
+    def shine(u, v, up, cd, reach): x, y = at(u, v); lamp(x, y, hz + up, unreal.Color(r=255, g=214, b=160), cd, reach, 'Rope points', haze=.25)
+    if name == 'SM_SkyGarden':
+        for u, v, size in ((-2.3, 0, .30), (-2.3, 5.5, .34), (2.6, 16, .42), (2.6, 23, .38), (-3.7, 18, .40), (-3.7, 26, .44), (-9.7, 38, .5), (-9.7, 45, .46), (2.7, 37, .48), (2.7, 43, .42)): grow('RainTree_%d' % r.randrange(3), u, v, 11.7, size)
+        for u0, u1, v0, v1 in ((-3.4, -1.2, -2.6, 7.6), (1.1, 4.1, 12.5, 26.5), (-4.9, -2.5, 14.5, 29.5), (-11.6, -7.9, 34.5, 47.5), (.9, 4.6, 33.5, 46.5)):
+            for k in range(int((u1 - u0) * (v1 - v0) / 1.6)): grow('Tropic', r.uniform(u0, u1), r.uniform(v0, v1), 11.7, r.uniform(.6, 1.0))
+        for v in (3, 14, 26, 40): shine(0, v, 12.6, 90, 16)
+        for v in (-2, 8, 20): shine(0, v, 5.0, 70, 14)
+    else:
+        for u0, u1 in ((-14.3, -6.9), (6.9, 14.3)):
+            for k in range(12): grow('Tropic', r.uniform(u0, u1), r.uniform(26.7, 28.1), 5.1, r.uniform(.6, 1.0))
+        for u in (-9, 9): shine(u, 30, 6.6, 110, 18)
+        shine(0, 3, 7.0, 80, 16)
+route = [a for a in EAS.get_all_level_actors() if isinstance(a, unreal.ChaseRoute)][0]; tips = []
+for h in route.get_editor_property('hints'):
+    t = str(h.get_editor_property('text')).replace('swing from the yellow hook', 'swing from the rail under the sky garden').replace('Hook ahead: jump, then E', 'Crane arm ahead: jump, then E'); h.set_editor_property('text', t); tips.append(h)
+route.set_editor_property('hints', tips)
+decklamps = 0                                      # under the void decks: a light fitting in the ceiling every 8 m, every other one a real light
+for d in list(city['decks'].values()) + [b['deck'] for b in city['buildings'] if 'deck' in b and not b.get('off')]:
     for k, (x, y) in enumerate(d['lights']):
-        a = put(cube, x, y, d['high'] - .04, k * 0 + math.degrees(d['yaw']), 'Decks', (1.5, .22, .08)); a.static_mesh_component.set_material(0, mat('M_LinkLight')); a.static_mesh_component.set_cast_shadow(False)
-        if k % 2 == 0: lamp(x, y, d['high'] - .5, unreal.Color(r=255, g=236, b=208), 48, 17, 'Decks'); decklamps += 1
-for street, (a, b, w) in enumerate(STREETS):
-    KERB = .15 + street % 7 * .003                  # where two pavements lie over each other they must not flicker
-    l = math.dist(a, b); dx, dy = (b[0] - a[0]) / l, (b[1] - a[1]) / l; yaw = math.degrees(math.atan2(dy, dx))
-    for side in (1, -1):
-        at = lambda u, off: (a[0] + dx * u - dy * side * (w / 2 + off), a[1] + dy * u + dx * side * (w / 2 + off)); free = [u for u in range(3, int(l) - 2, 3) if not any(crossing(*at(u + v, o), a, b) for v in (-1.5, 1.5) for o in (0, 5, PAVE))]
-        if not free: continue
-        lo, hi = free[0] - 1.5, free[-1] + 1.5; x, y = at((lo + hi) / 2, PAVE / 2); floor_ = put(cube, x, y, KERB / 2, yaw, 'Street', (hi - lo, PAVE, KERB)); floor_.static_mesh_component.set_material(0, mat('M_Paving'))
-        def plant(name, u, off, turn=0, size=1): x, y = at(u, off); add(name, unreal.Transform(V(x * 100, y * 100, KERB * 100), R(roll=0, pitch=0, yaw=yaw + turn), V(size, size, size)), (0, 0, 0, r.random()))
-        u = lo + 5; k = 0
-        while u < hi - 3:
-            turn, size = r.uniform(0, 360), r.uniform(.78, .95)
-            if room(*at(u, 2.4)) > 5 and all(math.dist(at(u, 2.4), o) > 8 for o in planted): planted.append(at(u, 2.4)); plant('RainTree_%d' % (k % 3), u, 2.4, turn, size)      # the crown needs air
-            u += 13; k += 1
-        u = lo + 2
-        while u < hi - 1.5:
-            if room(*at(u, 2.7)) < 1 or any(math.dist(at(u, 2.7), o) < 1.4 for o in posts): u += 2.9; continue      # nothing grows under a building
-            plant('Hedge', u, 2.7, r.choice((0, 180))); r.random() < .6 and plant('Tropic', u, 1.7, r.choice((0, 180)), r.uniform(.8, 1.05)); u += 2.9
-        u = lo + 11.5                              # a street lamp between every other pair of trees, its arm over the kerb
-        while u < hi - 3:
-            x, y = at(u, 1.0)
-            if room(x, y) > 1.5 and all(math.dist((x, y), o) > 16 for o in lit): lit.append((x, y)); put(mesh('SM_StreetLamp', 'Kit'), x, y, KERB, yaw + (180 if side > 0 else 0), 'Lamps'); x, y = at(u, -.9); lamp(x, y, 8.6, unreal.Color(r=255, g=188, b=118), 420, 30, 'Lamps')
-            u += 26
-        linked = side == 1 and street % 2 == 0
-        if linked:
-            u = lo + 3
-            while u <= hi - 3:
-                if room(*at(u, 6.2)) < 2.4 or any(math.dist(at(u, 6.2), o) < 5.5 for o in roofed): u += 6; continue      # the building is the roof there
-                roofed.append(at(u, 6.2)); plant('Linkway', u, 6.2); x, y = at(u, 6.2); u += 6; linklamps += 1
-                if linklamps % 2: lamp(x, y, 2.75, unreal.Color(r=255, g=224, b=184), 60, 11, 'Street')
-        for off, way in ((8.9, 1), (9.9, -1)) if linked else ((5.4, 1), (6.6, -1), (8.2, 1)):
-            good = lambda u, o: room(*at(u, o)) == 0 or room(*at(u, o)) > .6
-            good_ = lambda u, o: good(u, o) and all(math.dist(at(u, o), q) > .95 for q in posts) and (room(*at(u, o)) > 0 or any(within(at(u, o), p) for p in decked))
-            tries = [off + k * .3 * s for k in range(8) for s in (1, -1) if 4.4 < off + k * .3 * s < PAVE - .4]; steps = [lo + .5 + k for k in range(int(hi - lo))]
-            line_ = max(tries, key=lambda o: (sum(good_(u, o) for u in steps), -abs(o - off))); run = []      # the longest stretch of this line with nothing in the way
-            for u in steps + [None]:
-                if u is not None and good_(u, line_): run.append(u); continue
-                if len(run) > 12: walks.append(([at(run[0], line_), at(run[-1], line_)][::way], run[-1] - run[0], KERB))
-                run = []
+        a = put(cube, x, y, d['high'] - .04, math.degrees(d['yaw']), 'Decks', (1.5, .22, .08)); a.static_mesh_component.set_material(0, mat('M_LinkLight')); a.static_mesh_component.set_cast_shadow(False)
+        if k % 2 == 0: sleepy(lamp(x, y, d['high'] - .5, unreal.Color(r=255, g=236, b=208), 48, 17, 'Decks').point_light_component, 20000); decklamps += 1
+block = EAS.spawn_actor_from_class(unreal.ChaseBuilding, V(0, 0, 0)); block.set_actor_label('StreetPieces'); block.set_folder_path(OWN)
+for n, (places, look) in heap.items(): block.add_pieces(mesh('SM_' + n, 'Kit'), places, look, True, n not in ('Hedge', 'Tropic'))
 
-block = EAS.spawn_actor_from_class(unreal.ChaseBuilding, V(0, 0, 0)); block.set_actor_label('Pieces'); block.set_folder_path(OWN + '/Pieces')
-for n, (places, look) in heap.items(): block.add_pieces(mesh('SM_' + n, 'Kit'), places, look, n != 'Blind', n != 'Blind')
-
-# --- street lamps along every road near the route: real lights, 28 m apart ----------------------------------------
-lamps, taken = 0, set(); line = city['line']
-for q in city['roads']:
-    p, run = q['p'], 0
-    for i in range(1, len(p)):
-        a, b = p[i - 1], p[i]; l = math.dist(a, b); u = 28 - run
-        while u < l:
-            t = u / l; dx, dy = (b[0] - a[0]) / l, (b[1] - a[1]) / l; side = 1 if q['oneway'] or int(u) % 2 else -1; x, y = a[0] + (b[0] - a[0]) * t - dy * side * (q['w'] / 2 + .8), a[1] + (b[1] - a[1]) * t + dx * side * (q['w'] / 2 + .8); u += 28
-            spot = (round(x / 14), round(y / 14))
-            if spot in taken or min(math.dist((x, y), c) for c in line) > 110: continue
-            if room(x, y) < 1 or any(math.dist((x, y), o) < 14 for o in lit): continue
-            taken.add(spot); put(mesh('SM_StreetLamp', 'Kit'), x, y, .2, math.degrees(math.atan2(dy, dx)) + (180 if side > 0 else 0), 'Lamps'); lamp(x + dy * side * 2, y - dx * side * 2, 8.6, unreal.Color(r=255, g=188, b=118), 420, 30, 'Lamps'); lamps += 1
-        run = (run + l) % 28
-
-import sys
-# --- traffic: real cars in the real lanes ---------------------------------------------------------------------
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(SAVED))) + '/Tools') if os.path.dirname(os.path.dirname(os.path.dirname(SAVED))) + '/Tools' not in sys.path else None
-import importlib, traffic_plan; importlib.reload(traffic_plan)
+# --- traffic: real lanes, junctions and lights; the cars drive themselves (ChaseTraffic.cpp) -------------------
 traffic = EAS.spawn_actor_from_class(unreal.ChaseTraffic, V(0, 0, 0)); traffic.set_actor_label('Traffic'); traffic.set_folder_path(OWN); r = random.Random(9); cars = 0
-for n, head, tail in (('Car', (236, 60, 68), (-240, 60, 77)), ('Taxi', (236, 60, 68), (-240, 60, 77)), ('Suv', (240, 62, 82), (-243, 62, 90)), ('Van', (272, 66, 78), (-275, 66, 95)), ('Bus', (725, 92, 74), (-612, 92, 100))): traffic.add_model(mesh('SM_' + n, 'Traffic'), V(*head), V(*tail))
-for p in traffic_plan.lanes(city['roads'], city['line']):
-    k = traffic.add_lane([V(x * 100, y * 100, 38) for x, y in p], r.uniform(450, 800), r.uniform(0, math.tau))
-    for m, u, paint, signal in traffic_plan.cars(sum(math.dist(a, b) for a, b in zip(p, p[1:])), r): traffic.add_car(m, k, u * 100, paint, signal); cars += 1
+MODELS = json.load(open(SAVED + 'Models/vehicles.json'))      # lamp places and sizes, written by vehicle_models.py
+for q in MODELS: traffic.add_model(mesh(q['name'], 'Traffic'), mesh(q['name'] + '_Glass', 'Traffic'), V(*q['head']), V(*q['tail']), V(*q['size']), q['axle'], q['bonnet'])
+for cycle, start, green, seen in street['signals']: traffic.add_light(cycle, start, green)
+for l in street['lanes']: traffic.add_lane([V(x * 100, y * 100, z * 100) for x, y, z in l['p']], l['v'] * 100, l['next'], [float(o) for o in l['odds']], -1 if l['light'] is None else l['light'])
+near_line = lambda p: min(math.dist(p[:2], q) for q in city['line'])
+for k, l in enumerate(street['lanes']):
+    if l['kind'] != 'road': continue
+    long = sum(math.dist(a, b) for a, b in zip(l['p'], l['p'][1:])); close = near_line(l['p'][len(l['p']) // 2]); u = long - r.uniform(4, 16)
+    while u > 7:
+        m = r.choices(range(len(MODELS)), [q['share'] for q in MODELS])[0]; half = MODELS[m]['size'][0] / 100
+        if u - half < 1: break
+        traffic.add_car(m, k, (u - half) * 100, r.choice(MODELS[m]['paints'])); cars += 1; u -= 2 * half + (r.uniform(9, 42) if close < 350 else r.uniform(28, 95))
 
 # --- people under umbrellas: scanned, dressed and walking (make_people.py) -------------------------------------
 known = json.load(open(SAVED + 'People/walks.json')); crowd = EAS.spawn_actor_from_class(unreal.ChaseCrowd, V(0, 0, 0)); crowd.set_actor_label('Crowd'); crowd.set_folder_path(OWN); crowd.set_editor_property('umbrella_mesh', mesh('SM_Umbrella', 'Kit')); crowd.set_editor_property('grip', V(*known['grip'])); people = 0
 who = list(known['stride']); [crowd.add_model(unreal.load_asset('/Game/Krrish/People/%s/SK_%s' % (n, n)), unreal.load_asset('/Game/Krrish/People/A_UmbrellaWalk'), known['stride'][n]) for n in who]
-for p, l, KERB in walks:
-    a, b = [V(x * 100, y * 100, KERB * 100 + 1.9) for x, y in p]; u = r.uniform(1, 9)      # 1.9 cm is the sole of the shoe
-    while u < 2 * l - 3: crowd.add_walker(r.randrange(len(who)), a, b, u * 100, r.uniform(.66, .84), r.randrange(40)); u += r.uniform(22, 60); people += 1
+for p, l, away in street['walks']:
+    a, b = [V(x * 100, y * 100, PATH * 100 + 1.9) for x, y in p]; u = r.uniform(1, 9)      # 1.9 cm is the sole of the shoe
+    while u < 2 * l - 3 and people < 420: crowd.add_walker(r.randrange(len(who)), a, b, u * 100, r.uniform(.66, .84), r.randrange(40)); u += r.uniform(22, 60) * (1 if away < 60 else 2); people += 1
 
 # --- sky, fog, flash and exposure -----------------------------------------------------------------------------
 dome = put(unreal.load_asset('/Engine/EngineSky/SM_SkySphere'), mx, my, 0, folder='Sky', scale=(400, 400, 400)); dome.static_mesh_component.set_material(0, mat('M_StormSky')); dome.static_mesh_component.set_cast_shadow(False); dome.set_actor_label('StormSky')
@@ -264,7 +208,8 @@ storm = EAS.spawn_actor_from_class(unreal.ChaseWeather, V(0, 0, 0)); storm.set_a
 for k, v in dict(shared=mat('MPC_Weather'), rain_mesh=mesh('SM_Rain', 'Weather'), splash_mesh=mesh('SM_Splashes', 'Weather'), rain_material=mat('M_Rain'), far_rain_material=mat('MI_RainFar'), splash_material=mat('M_Splash'), bolt_mesh=mesh('SM_Bolt', 'Weather'), bolt_material=mat('M_Bolt'), chunk_mesh=mesh('SM_Chunk', 'Weather'), step_water=[mesh(n, 'Weather/Step') for n in water['step']], stomp_water=[mesh(n, 'Weather/Blast') for n in water['blast']], spray_material=mat('M_Spray'), lightning=bolt).items(): storm.set_editor_property(k, v)
 for a in EAS.get_all_level_actors():
     if isinstance(a, unreal.ChaseHelicopter):
-        for k, n in (('hull_mesh', 'SM_Helicopter'), ('rotor_mesh', 'SM_Rotor'), ('tail_rotor_mesh', 'SM_TailRotor')): a.set_editor_property(k, mesh(n, 'Helicopter'))
+        for k, n in (('hull_mesh', 'SM_Airframe'), ('glazing_mesh', 'SM_Glazing'), ('rotor_mesh', 'SM_Rotor'), ('tail_rotor_mesh', 'SM_TailRotor')): a.set_editor_property(k, mesh(n, 'Helicopter'))
         l = a.get_actor_location(); a.set_actor_location(V(l.x, l.y, l.z + 1), False, False)
-saved = LES.save_current_level(); b = mesh('SM_Route_00').get_bounds(); h = mesh('SM_Helicopter', 'Helicopter').get_bounds()
-json.dumps({'pieces': {n: len(p[0]) for n, p in heap.items()}, 'street lamps': lamps, 'cars': cars, 'people': people, 'linkway lamps': linklamps, 'saved': saved, 'imported': new, 'placed': count, 'actors': len(EAS.get_all_level_actors()), 'first roof m': [round(b.box_extent.x / 50, 1), round(b.box_extent.y / 50, 1), round((b.origin.z + b.box_extent.z) / 100, 2)], 'helicopter m': [round(h.box_extent.x / 50, 1), round(h.box_extent.y / 50, 1), round((h.origin.z - h.box_extent.z) / 100, 2)], 'uv sets': unreal.EditorStaticMeshLibrary.get_num_uv_channels(mesh('SM_Rain', 'Weather'), 0)})
+    if isinstance(a, unreal.PlayerStart): a.set_actor_location(V(0, 0, PATH * 100 + 95), False, False)      # half of him is 92 cm: his soles start 3 cm above the pavement
+saved = LES.save_current_level(); b = mesh('SM_Route_00').get_bounds(); h = mesh('SM_Airframe', 'Helicopter').get_bounds()
+json.dumps({'pieces': {n: len(p[0]) for n, p in heap.items()}, 'street lamps': len(street['put']['lamp']), 'cars': cars, 'people': people, 'saved': saved, 'imported': new, 'placed': count, 'actors': len(EAS.get_all_level_actors()), 'first roof m': [round(b.box_extent.x / 50, 1), round(b.box_extent.y / 50, 1), round((b.origin.z + b.box_extent.z) / 100, 2)], 'helicopter m': [round(h.box_extent.x / 50, 1), round(h.box_extent.y / 50, 1), round((h.origin.z - h.box_extent.z) / 100, 2)], 'uv sets': unreal.EditorStaticMeshLibrary.get_num_uv_channels(mesh('SM_Rain', 'Weather'), 0)})

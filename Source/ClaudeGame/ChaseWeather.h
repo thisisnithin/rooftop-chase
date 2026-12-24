@@ -10,9 +10,10 @@ class UMaterialInterface;
 class UMaterialParameterCollection;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UTexture2D;
 
 /**
- * The storm. Keeps the rain around the camera, puts splashes on the nearest roofs, remembers his last footsteps so
+ * The storm. Keeps the rain around the camera, knows what the rain lands on, remembers his last footsteps so
  * the puddles can ripple under them, and throws lightning. The materials read all of it from one parameter collection.
  */
 UCLASS()
@@ -29,11 +30,15 @@ public:
 	void Disturb(const FVector& Location, float Power);
 	/** A foot comes down in the water: plays the simulated splash there, pointing along Way. Power 1 is a full-speed running step. */
 	void Splash(const FVector& Location, const FVector& Way, float Power);
+	/** One foot slides through the water with its toes ahead, from From to Toes. Call it every frame of the slide. Power 1 is fast. */
+	void Slide(int32 Foot, const FVector& From, const FVector& Toes, float Power);
 	/** The stomp: clears the water from the roof around Location and sends it out as a wave. Power 1 is a full charge. */
 	void Blast(const FVector& Location, float Power);
 	UMaterialInterface* GetSprayMaterial() const { return SprayMaterial; }
 	/** The gust blowing now: 0 is the steady wind, 1 is the strongest. Rain, leaves and umbrellas all read this. */
 	float GetGust() const { return Gust; }
+	/** The wind blowing now, cm/s. */
+	FVector GetWind() const { return Wind * (1.f + (GustForce - 1.f) * Gust); }
 	/** How deep the water stands here, cm. Whatever splashes up is taken from this. */
 	static float GetDepth(const FVector& Location);
 	/** How much water stands here: 0 is only damp, 1 is a full puddle. The same sum as in M_WetRoof, so what he splashes is what you see. */
@@ -90,7 +95,9 @@ public:
 	float GustForce = 4.5f;
 
 private:
-	void UpdateSplashes();
+	void StartCover();
+	/** Keeps a map of how high the topmost surface is around the camera, so rain stops at roofs and bursts on whatever it meets. */
+	void UpdateCover();
 	void PlayWater(int32 Slot, const FVector& Location, float Yaw, float Size);
 	void UpdateWater(float DeltaSeconds);
 	void UpdateLightning(float DeltaSeconds);
@@ -101,7 +108,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Weather")
 	TObjectPtr<UStaticMeshComponent> FarRain;
 	UPROPERTY(VisibleAnywhere, Category = "Weather")
-	TArray<TObjectPtr<UStaticMeshComponent>> Splashes;
+	TObjectPtr<UStaticMeshComponent> Splashes;
 	UPROPERTY(VisibleAnywhere, Category = "Weather")
 	TObjectPtr<UStaticMeshComponent> Bolt;
 	/** Simulated water in flight. The first two are for stomps, the rest for steps. Each shows the simulated frame for its age. */
@@ -111,9 +118,11 @@ private:
 	int32 NextSplash = 0;
 	int32 NextStomp = 0;
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UMaterialInstanceDynamic>> SplashLooks;
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<AActor>> Roofs;
+	TObjectPtr<UTexture2D> Cover;
+	TArray<float> CoverHeights;			// cm
+	TArray<FIntPoint> CoverOwners;		// which cell of the world each point of the map shows now
+	TArray<FIntPoint> CoverOrder;		// steps from the middle, the nearest first
+	bool bCoverReady = false;
 
 	FVector Eye = FVector::ZeroVector;
 	FVector EyeSpeed = FVector::ZeroVector;

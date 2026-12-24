@@ -33,6 +33,9 @@ protected:
 	TObjectPtr<UMaterialInterface> DarkMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
 	TObjectPtr<UStaticMesh> HullMesh;
+	/** Windows and lamp glass, apart from the hull because see-through surfaces cannot be Nanite. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
+	TObjectPtr<UStaticMesh> GlazingMesh;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
 	TObjectPtr<UStaticMesh> RotorMesh;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chase")
@@ -59,6 +62,8 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Chase")
 	TObjectPtr<UStaticMeshComponent> Model;
 	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UStaticMeshComponent> GlazingModel;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
 	TObjectPtr<UStaticMeshComponent> RotorModel;
 	UPROPERTY(VisibleAnywhere, Category = "Chase")
 	TObjectPtr<UStaticMeshComponent> TailRotorModel;
@@ -66,6 +71,11 @@ private:
 	TObjectPtr<USpotLightComponent> Beam;
 	UPROPERTY(VisibleAnywhere, Category = "Chase")
 	TObjectPtr<UPointLightComponent> Tail;
+	/** The lit instruments, and the small lamp in the cabin roof. */
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UPointLightComponent> Dash;
+	UPROPERTY(VisibleAnywhere, Category = "Chase")
+	TObjectPtr<UPointLightComponent> Cabin;
 
 	FRotator Lean = FRotator::ZeroRotator;
 	float Sway = 0.f;			// degrees of roll from his weight
