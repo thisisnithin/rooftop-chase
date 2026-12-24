@@ -47,6 +47,7 @@ public:
 	float GetCharge() const { return Charge; }
 	const FVector& GetAnchor() const { return Anchor; }
 	const FVector& GetWallNormal() const { return WallNormal; }
+	bool IsWallRunning() const { return GetChaseMove() == EChaseMove::WallRun; }
 	/** Share of the wall-run still left, 1 to 0. */
 	float GetWallGripLeft() const;
 	/** He landed fast with no direction held and is sliding to a stop. */

@@ -340,6 +340,9 @@ private:
 	float ImpactSpeed = 0.f;	// cm/s downwards right now; lower than FallSpeed when he eases into a run
 	float JumpRise = 0.f;		// fastest upward speed of the current jump, cm/s
 	float StompLag = 0.f;
+	/** Where the camera stands beside a wall-run, cm to his right, and for how much longer. */
+	float WallSide = 0.f;
+	float WallSideLeft = 0.f;
 	bool bWaitingToStomp = false;
 	bool bSetStartView = false;
 };

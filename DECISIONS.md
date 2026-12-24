@@ -61,5 +61,5 @@
 - Hair shape comes from `hero_hair.py`: wet locks that cling together, close to the skull, ending at the collar, with the hairline down to the mask. It restarts from rest when a camera cuts in close, so let a film shot run about 1.5 s first.
 - His face is our own. Only costume, mask, build and hairstyle follow the film.
 - Take-off and landing on normal jumps push a low ring of water from his feet (`Land` in `ChaseWeather`), far smaller than the stomp.
-- The camera hangs on our own boom (`ChaseCameraArm`): a wall pushes it in at once, and it drifts back out. Unreal's own boom jumps both ways.
+- Beside a wall-run the camera moves out from the wall (`WallCameraSide`) and stays there a moment after, or it swings into the building when the view turns. The boom is our own (`ChaseCameraArm`): a wall pushes it in at once, and it drifts back out.
 - The storm reaches his hair only in part (`HairWindShare`), as with the coat.

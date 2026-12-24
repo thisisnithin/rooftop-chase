@@ -123,6 +123,12 @@ public:
 	/** How far the camera moves to his side while swinging. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Grapple", meta = (ClampMin = "-400", ClampMax = "400", Units = "cm"))
 	float SwingCameraSide = 130.f;
+	/** How far out from the wall the camera moves while he runs along it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wall", meta = (ClampMin = "0", ClampMax = "500", Units = "cm"))
+	float WallCameraSide = 240.f;
+	/** How long it stays out there after he leaves the wall. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wall", meta = (ClampMin = "0", ClampMax = "2", Units = "s"))
+	float WallCameraHold = 0.5f;
 	/** Extra upward speed when he jumps off the rope. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Grapple", meta = (ClampMin = "0", Units = "cm/s"))
 	float GrappleJumpLift = 900.f;

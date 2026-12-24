@@ -927,7 +927,15 @@ void AChaseHero::UpdateCamera(float DeltaSeconds)
 	const float Distance = bWaitingToStomp ? 430.f : FMath::Lerp(Tuning->CameraDistance, Tuning->CameraDistanceFast, Fast) * Squeeze;
 	const bool bSwinging = ChaseMovement->IsGrappling();
 	CameraArm->TargetArmLength = Ease(CameraArm->TargetArmLength, bHanging ? HangCameraDistance : bSwinging ? Tuning->SwingCameraDistance : Distance, bHanging ? 2.f : 5.f, DeltaSeconds);
-	CameraArm->SocketOffset.Y = Ease(CameraArm->SocketOffset.Y, bSwinging ? Tuning->SwingCameraSide : 0.f, 4.f, DeltaSeconds);
+	// Out from the wall he runs along, and a moment longer: straight behind him, the camera swings into the building when he turns away from it.
+	if (ChaseMovement->IsWallRunning())
+	{
+		WallSide = FVector::DotProduct(ChaseMovement->GetWallNormal(), CameraArm->GetTargetRotation().RotateVector(FVector::RightVector)) > 0.f ? Tuning->WallCameraSide : -Tuning->WallCameraSide;
+		WallSideLeft = Tuning->WallCameraHold;
+	}
+	WallSideLeft = FMath::Max(0.f, WallSideLeft - DeltaSeconds);
+	const bool bBesideWall = WallSideLeft > 0.f && !bSwinging;
+	CameraArm->SocketOffset.Y = Ease(CameraArm->SocketOffset.Y, bSwinging ? Tuning->SwingCameraSide : bBesideWall ? WallSide : 0.f, bBesideWall ? 5.f : 4.f, DeltaSeconds);
 	Camera->SetFieldOfView(Ease(Camera->FieldOfView, FMath::Lerp(Tuning->FieldOfView, Tuning->FieldOfViewFast, Fast), 6.f, DeltaSeconds));
 
 	SinkAge += DeltaSeconds;
