@@ -51,6 +51,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void OnMovementModeChanged(EMovementMode Before, uint8 BeforeCustom) override;
 
 	// Buttons. Also called by the automatic play test.
 	UFUNCTION(BlueprintCallable, Category = "Chase")
@@ -153,21 +154,31 @@ protected:
 
 	/** How strongly moving air carries his hair, 0 to 1. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0, ClampMax = 1))
-	float HairAirDrag = 0.015f;
+	float HairAirDrag = 0.09f;
+
+	/** How much each hair drags its neighbours along. At 1 his whole head of hair moves as one lump, like a wig. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0, ClampMax = 1))
+	float HairCling = 0.08f;
+
+	/** How fast a swinging hair comes to rest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0, ClampMax = 1))
+	float HairDamping = 0.02f;
+
+	/** How rough the air round his head is, as a share of his speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0))
+	float HairFlutter = 0.55f;
 
 	/** How hard his hair is to bend, in GPa. Wet hair is limp. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0))
-	float HairStiffness = 0.1f;
+	float HairStiffness = 0.05f;
 
-	/** How much of his own speed his hair feels, 0 to 1. Soaked locks shelter each other, so well under 1. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0, ClampMax = 1))
-	float HairSpeedShare = 0.4f;
-
-	/** The most of his speed his hair ever feels, in cm/s, so a hard landing swings it instead of slamming it flat. */
+	/** The strongest wind his hair ever feels, in cm/s, so a long fall lifts it instead of standing it on end. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Look", meta = (ClampMin = 0))
-	float HairTopSpeed = 600.f;
+	float HairTopSpeed = 1200.f;
 
 private:
+	/** Blows his hair with the air his head runs into. */
+	void MoveHair(float DeltaSeconds, const FVector& Wind);
 	/** While he kneels he can only look a little to either side. The opening film hides the view, and a mouse moved during it would else send the first leap into the street. */
 	void FaceTheChase();
 	void Quit();
@@ -206,6 +217,8 @@ private:
 	void BlastWater(const FVector& Sole, float Power);
 	/** Water that came up with him streams off his legs. */
 	void ShedWater(float DeltaSeconds);
+	/** Starts it, for this long. Power 1 is a full stomp. */
+	void Shed(float Seconds, float Power);
 	/** While he slides to a stop his toes push the water ahead of them and out to both sides. */
 	void PlowWater(float DeltaSeconds);
 	/** In the river or the sea: a big splash, then back to where he last stood. */
@@ -304,6 +317,8 @@ private:
 	bool bReaching = false;						// the button is pressed and the bar is on its way
 	float SwingPhase = 0.f;
 	FQuat BodyTilt = FQuat::Identity;
+	FVector HairAir = FVector::ZeroVector;		// cm/s the air passes his head
+	FVector LastHead = FVector::ZeroVector;
 	float HeadLift = 0.f;		// degrees his bowed head is raised, in the opening
 	float HeadLevel = 1.f;		// 1 keeps his eyes ahead whatever the body does
 	EHeroPose Pose = EHeroPose::Default;

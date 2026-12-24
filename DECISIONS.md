@@ -56,3 +56,8 @@
 - Wind comes in sudden gusts (`ChaseWeather`). Rain, leaves and umbrellas all read the same gust.
 - Measure speed with the editor's own view paused (it took about half of the graphics card), or every number is wrong.
 - After any change to the city, replay the chase with the test players. The times must not change.
+- Hair wind: Unreal tells simulated hair only about changes of speed, so a steady sprint gave no wind. `MoveHair` in `ChaseHero` gives it the air his head runs into. `HairCling` (strands viscosity) stays near 0: at Unreal's own value of 1 the hair moves as one lump, like a wig.
+- Hair is drawn after the low cloud (`r.HairStrands.ComposeAfterTranslucency=2`). Hair is not in the scene's depth, so the cloud was painted over it and he looked bald.
+- Hair shape comes from `hero_hair.py`: wet locks that cling together, close to the skull, ending at the collar, with the hairline down to the mask. It restarts from rest when a camera cuts in close, so let a film shot run about 1.5 s first.
+- His face is our own. Only costume, mask, build and hairstyle follow the film.
+- Take-off and landing on normal jumps push a low ring of water from his feet (`Land` in `ChaseWeather`), far smaller than the stomp.

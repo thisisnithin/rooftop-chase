@@ -34,6 +34,8 @@ public:
 	void Slide(int32 Foot, const FVector& From, const FVector& Toes, float Power);
 	/** The stomp: clears the water from the roof around Location and sends it out as a wave. Power 1 is a full charge. */
 	void Blast(const FVector& Location, float Power);
+	/** Two boots and a man's weight coming down: pushes a low ring of water out from them. Power 1 is the hardest landing he runs out of. */
+	void Land(const FVector& Location, float Power);
 	UMaterialInterface* GetSprayMaterial() const { return SprayMaterial; }
 	/** Lightning now, seen or felt from this side, in degrees round the compass. */
 	void Strike(float Yaw) { NextFlash = 0.f; AskedYaw = Yaw; }
@@ -100,6 +102,8 @@ private:
 	void StartCover();
 	/** Keeps a map of how high the topmost surface is around the camera, so rain stops at roofs and bursts on whatever it meets. */
 	void UpdateCover();
+	/** A ring of water driven outwards, Size times the simulated one, or smaller where there is too little water for that. */
+	void Wave(const FVector& Location, float Size);
 	void PlayWater(int32 Slot, const FVector& Location, float Yaw, float Size);
 	void UpdateWater(float DeltaSeconds);
 	void UpdateLightning(float DeltaSeconds);

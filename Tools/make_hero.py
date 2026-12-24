@@ -65,15 +65,17 @@ MATS = dict(Skin=inst(MH + 'MI_Skin_Head_UI_LOD0', 'MI_Hero_Face', pictures=[('B
     Shirt=inst('M_HeroCloth', 'MI_Hero_Shirt', [('Colour', (.018, .018, .021, 1))]), Trousers=inst('M_HeroCloth', 'MI_Hero_Trousers', [('Colour', (.009, .009, .011, 1))]), Lace=inst('M_HeroCloth', 'MI_Hero_Lace', [('Colour', (.012, .012, .012, 1))]), Shoe=unreal.load_asset(DIR + '/M_HeroShoe'), Sole=unreal.load_asset(DIR + '/M_PersonSole'), Coat=inst('M_HeroCoat', 'MI_Hero_Coat', [('Size', (147, 147, 0, 0))]), Trim=unreal.load_asset(DIR + '/M_HeroTrim'), Mask=unreal.load_asset(DIR + '/M_HeroMask'), Metal=unreal.load_asset(DIR + '/M_HeroMetal'))
 missing = [k for k, v in MATS.items() if not v]
 if missing: raise RuntimeError('no material for %s' % missing)
-hair = inst(MH + 'MI_Hair', 'MI_Hero_Hair', numbers=[('hairMelanin', .82), ('hairRedness', .10), ('HairRoughness', .22), ('MelaninVariationFine', .12), ('MelaninVariationRough', .10), ('RoughnessVariation', .2)])
+hair = inst(MH + 'MI_Hair', 'MI_Hero_Hair', numbers=[('hairMelanin', .74), ('hairRedness', .16), ('HairRoughness', .20), ('MelaninVariationFine', .14), ('MelaninVariationRough', .16), ('RoughnessVariation', .2)])
 # --- his hair, with its physics switched on -------------------------------------
 own = PATH + '/GR_Hero'; made = SAVED + 'hair.abc'; tag = str(os.path.getmtime(made)); groom = unreal.load_asset(own) if EAL.does_asset_exist(own) else None
 if not groom or EAL.get_metadata_tag(groom, 'made') != tag:      # grown by hero_hair.py
     t = unreal.AssetImportTask(); t.filename, t.destination_path, t.destination_name, t.automated, t.replace_existing, t.save, t.options = made, PATH, 'GR_Hero', True, True, False, unreal.GroomImportOptions(); TOOLS.import_asset_tasks([t]); groom = unreal.load_asset(own); EAL.set_metadata_tag(groom, 'made', tag)
 groups = list(groom.get_editor_property('hair_groups_physics'))
 for q in groups:
-    e = q.get_editor_property('solver_settings'); e.set_editor_property('enable_simulation', True); e.set_editor_property('sub_steps', 5); e.set_editor_property('iteration_count', 5); e.set_editor_property('gravity_preloading', 1.0); q.set_editor_property('solver_settings', e)
+    e = q.get_editor_property('solver_settings'); e.set_editor_property('enable_simulation', True); e.set_editor_property('sub_steps', 5); e.set_editor_property('iteration_count', 14); e.set_editor_property('gravity_preloading', 1.0); q.set_editor_property('solver_settings', e)
     e = q.get_editor_property('strands_parameters'); e.set_editor_property('strands_density', 1.1); q.set_editor_property('strands_parameters', e)
+    e.set_editor_property('strands_size', unreal.GroomStrandsSize.SIZE8); q.set_editor_property('strands_parameters', e)
+    m = q.get_editor_property('material_constraints'); b = m.get_editor_property('bend_constraint'); c = b.get_editor_property('bend_scale'); c.import_text('(EditorCurveData=(Keys=((InterpMode=RCIM_Linear,Time=0.0,Value=1.0),(InterpMode=RCIM_Linear,Time=0.3,Value=0.7),(InterpMode=RCIM_Linear,Time=1.0,Value=0.2))))'); b.set_editor_property('bend_scale', c); m.set_editor_property('bend_constraint', b); q.set_editor_property('material_constraints', m); print('BEND', c.export_text()[:300])      # firm where it leaves the skin, loose at the ends
 rule = list(groom.get_editor_property('hair_groups_interpolation')); q = rule[0].get_editor_property('interpolation_settings')
 if abs(q.get_editor_property('hair_to_guide_density') - .02) > 1e-4: q.set_editor_property('hair_to_guide_density', .02); rule[0].set_editor_property('interpolation_settings', q); groom.set_editor_property('hair_groups_interpolation', rule)      # about 1300 hairs are simulated and the rest follow them
 groom.set_editor_property('hair_groups_physics', groups); EAL.save_loaded_asset(groom, False); print('HAIR', len(groups), [str(q.get_editor_property('solver_settings').get_editor_property('niagara_solver')) for q in groups])

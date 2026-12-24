@@ -52,10 +52,15 @@ def build(v, W):
         for a, b, m, swell in ((up, low, share('upperarm_' ) * (np.sign(v[:, 0]) == np.sign(up[0])), lambda t: .19 * np.exp(-((t - .16) / .24) ** 2) + .15 * np.exp(-((t - .58) / .22) ** 2)), (low, hand, share('lowerarm_') * (np.sign(v[:, 0]) == np.sign(up[0])), lambda t: .13 * np.exp(-((t - .22) / .26) ** 2))):
             d = b - a; t = ((v - a) @ d) / (d @ d); on = a + np.clip(t, -.1, 1.1)[:, None] * d; v += (v - on) * (swell(t) * np.clip(m, 0, 1))[:, None]
     return v
+def lean(v):
+    """The mix came out with very full lips: thinner, set further back, with more room under the nose, and a slightly leaner jaw. The mouth closes at z 161.4."""
+    v = v.copy(); front = smooth(-8.5, -10.5, v[:, 1]); mouth = front * smooth(4.2, 2.6, abs(v[:, 0])); dz = v[:, 2] - 161.4
+    v[:, 2] += np.interp(dz, (-4.2, -1.9, 0, 1.75, 2.55), (0, .66, 0, -.62, 0)) * mouth; v[:, 1] += .34 * np.exp(-(dz / 1.7) ** 2) * mouth
+    v[:, 0] *= 1 - .045 * smooth(151, 156, v[:, 2]) * smooth(166, 161, v[:, 2]) * smooth(3, 6, abs(v[:, 0])); return v
 def scan(part):
     """The mixed body or head, with the same answer as load() in people_models.py."""
     got = {n: raw(os.path.join(DIR, n, part + '.fbx')) for n in FACE}; posed = {n: pose(g[0], g[4], n) for n, g in got.items()}; first = got['Omari']; mean = sum(p[0] for p in posed.values()) / len(posed)
-    up = np.clip((mean[:, 2] - (MAN['neck_01'][2] - 6)) / 14, 0, 1)[:, None]; up = up * up * (3 - 2 * up); v = sum(posed[n][0] * (FACE[n] * up + BODY[n] * (1 - up)) for n in FACE); W = sum(posed[n][1] * (FACE[n] * up + BODY[n] * (1 - up)) for n in FACE); W[W < .01] = 0; W /= W.sum(1, keepdims=True); v = build(v, W)
+    up = np.clip((mean[:, 2] - (MAN['neck_01'][2] - 6)) / 14, 0, 1)[:, None]; up = up * up * (3 - 2 * up); v = sum(posed[n][0] * (FACE[n] * up + BODY[n] * (1 - up)) for n in FACE); W = sum(posed[n][1] * (FACE[n] * up + BODY[n] * (1 - up)) for n in FACE); W[W < .01] = 0; W /= W.sum(1, keepdims=True); v = build(v, W); v = lean(v) if part == 'head' else v
     Scan.weights[part] = (v, W); print('HERO', part, len(v), 'tall %.1f low %.1f' % (v[:, 2].max(), v[:, 2].min()))
     if part == 'body':
         for pic in ('Face_BC', 'Face_N', 'Body_BC', 'Body_N'):

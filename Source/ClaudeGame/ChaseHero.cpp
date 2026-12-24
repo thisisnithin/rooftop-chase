@@ -37,6 +37,8 @@ namespace
 	constexpr float PoseBlend = 0.14f;
 	constexpr float KneelStart = 2.6f;			// seconds into the clip where he is fully down on one knee
 	constexpr float KneelViewPitch = 9.f;		// degrees, looking up from behind him
+	constexpr float HairTeleport = 400.f;		// cm in one frame: he was put somewhere else
+	constexpr float HairLag = 0.06f;			// s for the air round his head to follow a change of speed
 	constexpr float KneelViewTurn = 12.f;		// degrees he can look to either side before the first stomp
 	constexpr float CameraLagNormal = 260.f;	// cm
 	constexpr float CameraLagSwing = 110.f;		// cm
@@ -77,6 +79,9 @@ namespace
 	constexpr float BlastSpeed = 5200.f;		// cm/s of the mist torn off the wave at a full charge; the air slows it at once
 	constexpr int32 BlastClouds = 110;
 	constexpr float LandBlast = 0.45f;			// share of a full stomp for the hardest planted landing
+	constexpr float LandShed = 0.5f;			// s that water streams off his legs after a jump or a landing
+	constexpr float LandAhead = 35.f;			// cm in front of him that the water is pushed from: his boots come down ahead of his weight
+	constexpr float JumpKick = 250.f;			// cm/s upwards; slower than this he only ran off an edge
 	constexpr float ShedSeconds = 1.1f;		// how long water streams off him after a stomp
 	constexpr float ShedRate = 2200.f;			// drops per second at a full charge
 	constexpr float StepSpeed = 250.f;			// cm/s; slower steps throw up no water
@@ -210,9 +215,8 @@ void AChaseHero::BeginPlay()
 		Sway.SimulationSetup.bLocalSimulation = true;		// worked out around his head, so sprinting far from the world's centre stays exact
 		Sway.SimulationSetup.LocalBone = TEXT("head");
 		Sway.SimulationSetup.TeleportDistance = 400.f;
-		Sway.SimulationSetup.LinearVelocityScale = HairSpeedShare;
-		Sway.ExternalForces.AirDrag = HairAirDrag;
-		Sway.MaterialConstraints.BendStiffness = HairStiffness;
+		Sway.SimulationSetup.LinearVelocityScale = 0.f;		// MoveHair blows it instead
+		Sway.SimulationSetup.AngularVelocityScale = 0.f;
 		Sway.MaterialConstraints.CollisionRadius = 0.1f;
 		Hair->ResetCollisionComponents();
 		Hair->AddCollisionComponent(GetMesh());
@@ -699,7 +703,16 @@ void AChaseHero::Landed(const FHitResult& Hit)
 		// He keeps his speed and runs straight out of it. Only his knees show how hard the landing was.
 		DipDepth = FMath::Lerp(DipLight, DipDeep, Hard);
 		DipAge = 0.f;
-		BurstDust(4 + FMath::RoundToInt32(5.f * Hard), 0.35f + 0.25f * Hard, ChaseMovement->Velocity * 0.12f);
+		if (Weather.IsValid())
+		{
+			const FVector Sole = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			Weather->Land(Sole + ChaseMovement->Velocity.GetSafeNormal2D() * LandAhead, Hard);
+			Shed(LandShed, FMath::Lerp(0.08f, 0.24f, Hard) * AChaseWeather::GetWater(Sole));
+		}
+		else
+		{
+			BurstDust(4 + FMath::RoundToInt32(5.f * Hard), 0.35f + 0.25f * Hard, ChaseMovement->Velocity * 0.12f);
+		}
 	}
 	else if (LandPoses.IsValidIndex(LandDepth) && LandPoses[LandDepth])
 	{
@@ -789,6 +802,27 @@ float AChaseHero::GetAirRunRate() const
 	return FMath::Clamp((Goal - Done) * Step / Left, AirRateMin, ChaseMovement->Velocity.Z > 0.f ? AirRateRising : AirRateMax);
 }
 
+void AChaseHero::OnMovementModeChanged(EMovementMode Before, uint8 BeforeCustom)
+{
+	Super::OnMovementModeChanged(Before, BeforeCustom);
+	if (Before == MOVE_Walking && ChaseMovement && ChaseMovement->MovementMode == MOVE_Falling && ChaseMovement->Velocity.Z > JumpKick && Weather.IsValid())
+	{
+		// He pushes off with all his weight, and the water leaves backwards from under that foot.
+		const FVector Left = GetMesh()->GetSocketLocation(FootBones[0]);
+		const FVector Right = GetMesh()->GetSocketLocation(FootBones[1]);
+		FVector Sole = Left.Z < Right.Z ? Left : Right;
+		Sole.Z = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		Weather->Splash(Sole, ChaseMovement->Velocity.GetSafeNormal2D() * -1.f, 1.f);
+		Shed(LandShed, 0.12f * AChaseWeather::GetWater(Sole));
+	}
+}
+
+void AChaseHero::Shed(float Seconds, float Power)
+{
+	ShedLeft = Seconds;
+	ShedPower = Power * ShedSeconds / Seconds;
+}
+
 float AChaseHero::GetDip() const
 {
 	if (DipAge < DipDown)
@@ -858,8 +892,31 @@ void AChaseHero::Tick(float DeltaSeconds)
 	UpdateDust(DeltaSeconds);
 	const FVector Wind = Weather.IsValid() ? Weather->GetWind() : FVector::ZeroVector;
 	Coat->Follow(DeltaSeconds, Wind * CoatWindShare);
-	Hair->SimulationSettings.ExternalForces.AirVelocity = Wind;
-	Hair->SimulationSettings.SimulationSetup.LinearVelocityScale = FMath::Min(HairSpeedShare, HairTopSpeed / FMath::Max(1.f, float(GetVelocity().Size())));
+	MoveHair(DeltaSeconds, Wind);
+}
+
+void AChaseHero::MoveHair(float DeltaSeconds, const FVector& Wind)
+{
+	// Unreal tells hair only about changes of speed, so at a steady sprint it hung still and every push threw it about.
+	// What blows it is the air his head runs into: backwards when he runs, upwards when he falls.
+	const FVector Head = GetMesh()->GetSocketLocation(TEXT("head"));
+	const FVector Moved = Head - LastHead;
+	LastHead = Head;
+	if (DeltaSeconds <= 0.f || Moved.Size() > HairTeleport)
+	{
+		return;
+	}
+	const FVector Met = (Wind - Moved / DeltaSeconds).GetClampedToMaxSize(HairTopSpeed);
+	HairAir = FMath::VInterpTo(HairAir, Met, DeltaSeconds, 1.f / HairLag);
+	// Behind a head the air breaks into swirls, a share of its speed, so locks lift and fall at different moments.
+	const float Now = GetWorld()->GetTimeSeconds();
+	auto Swirl = [Now](float Seed) { return FMath::PerlinNoise1D(Now * 2.7f + Seed) + 0.6f * FMath::PerlinNoise1D(Now * 6.9f + Seed * 2.f); };
+	FHairSimulationSettings& Sway = Hair->SimulationSettings;
+	Sway.ExternalForces.AirVelocity = HairAir + FVector(Swirl(3.f), Swirl(40.f), Swirl(77.f)) * (HairFlutter * HairAir.Size());
+	Sway.ExternalForces.AirDrag = HairAirDrag;
+	Sway.MaterialConstraints.BendStiffness = HairStiffness;
+	Sway.MaterialConstraints.BendDamping = HairDamping;
+	Sway.MaterialConstraints.StrandsViscosity = HairCling;
 }
 
 void AChaseHero::UpdateCamera(float DeltaSeconds)

@@ -33,6 +33,8 @@ namespace
 	constexpr int32 StompSamples = 40;
 	constexpr float StompSmall = 1.5f;			// size of the wave for no charge and for a full one, as multiples of the simulated one. front() in make_city_materials.py uses the same
 	constexpr float StompLarge = 3.f;
+	constexpr float LandSmall = 0.42f;			// the same for a landing he runs out of: a hop, and a long fall
+	constexpr float LandLarge = 0.85f;
 	constexpr int32 SplashSlots = 6;			// steps whose water is still in the air
 	constexpr float SplashRate = 60.f;			// simulated frames per second
 	constexpr float SplashThin = 0.15f;			// s at the end in which the last drops shrink away
@@ -278,10 +280,23 @@ float AChaseWeather::GetDepth(const FVector& Location)
 
 void AChaseWeather::Blast(const FVector& Location, float Power)
 {
+	Wave(Location, FMath::Lerp(StompSmall, StompLarge, FMath::Clamp(Power, 0.f, 1.f)));
+	if (Power >= StrikePower)
+	{
+		NextFlash = FMath::Min(NextFlash, 0.12f);
+	}
+}
+
+void AChaseWeather::Land(const FVector& Location, float Power)
+{
+	Wave(Location, FMath::Lerp(LandSmall, LandLarge, FMath::Clamp(Power, 0.f, 1.f)));
+}
+
+void AChaseWeather::Wave(const FVector& Location, float Size)
+{
 	if (Shared)
 	{
 		// The wave is only as big as the water that lies around him allows.
-		float Size = FMath::Lerp(StompSmall, StompLarge, FMath::Clamp(Power, 0.f, 1.f));
 		float Depth = 0.f;
 		for (int32 Index = 0; Index < StompSamples; ++Index)
 		{
@@ -297,10 +312,6 @@ void AChaseWeather::Blast(const FVector& Location, float Power)
 		{
 			PlayWater(NextStomp, Location, FMath::FRandRange(0.f, 360.f), Size);
 			NextStomp = (NextStomp + 1) % StompSlots;
-		}
-		if (Power >= StrikePower)
-		{
-			NextFlash = FMath::Min(NextFlash, 0.12f);
 		}
 	}
 }
