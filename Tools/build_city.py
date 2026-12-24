@@ -39,10 +39,14 @@ new += bring([SAVED + 'City/%s.fbx' % n for n, o in listing.items() if o['kind']
 new += bring([SAVED + 'Ground/%s.fbx' % o['name'] for o in ground], ROOT + '/Ground', False, {'Asphalt': 'M_Asphalt', 'Paving': 'M_Footway', 'Plaza': 'M_Plaza', 'Grass': 'M_Grass', 'Kerb': 'M_Kerb', 'Quay': 'M_Quay', 'White': 'M_PaintWhite', 'Yellow': 'M_PaintYellow', 'Water': 'M_Water', 'Steel': 'M_LinkMetal'}, True)
 KIT = {'Concrete': 'M_KitConcrete', 'Frame': 'M_KitFrame', 'Rubber': 'M_KitRubber', 'Cloth': 'M_RoomCloth', **{k: 'M_Room' + k for k in ('Paint', 'Carpet', 'Tiles', 'Light', 'Wood', 'White', 'Black', 'Screen', 'Leaf', 'Colour')}}
 STYLES = ('grid', 'ribbon', 'fins', 'curtain', 'house')
-new += bring([SAVED + 'Kit/SM_%s.fbx' % n for n in ['Bay_' + s for s in STYLES] + ['Room_%d' % k for k in range(8)] + ['Blind', 'StreetLamp', 'Signal', 'SignalArm']], ROOT + '/Kit', True, {**KIT, 'Red': 'M_SignalRed', 'Amber': 'M_SignalAmber', 'Green': 'M_SignalGreen'}); new += bring([SAVED + 'Kit/SM_PaneSheet.fbx'], ROOT + '/Kit', False, {'Glass': 'M_Pane'})
-props = ['SM_WaterTank', 'SM_Chiller', 'SM_StairRoom', 'SM_Pipes', 'SM_Aerial', 'SM_RoofLamp', 'SM_Sign']
-new += bring([SAVED + 'Models/%s.fbx' % n for n in props], ROOT + '/Props', True, {'Glow': 'M_Lamp'})
+new += bring([SAVED + 'Kit/SM_%s.fbx' % n for n in ['Bay_' + s for s in STYLES] + ['Room_%d' % k for k in range(8)] + ['Blind', 'StreetLamp']], ROOT + '/Kit', True, KIT); new += bring([SAVED + 'Kit/SM_%s.fbx' % n for n in ('Signal', 'SignalArm')], ROOT + '/Kit', True, {**KIT, 'Black': 'M_KitRubber', 'Red': 'M_SignalRed', 'Amber': 'M_SignalAmber', 'Green': 'M_SignalGreen'}); new += bring([SAVED + 'Kit/SM_PaneSheet.fbx'], ROOT + '/Kit', False, {'Glass': 'M_Pane'})
+props = ['SM_WaterTank', 'SM_WaterTank_B', 'SM_Chiller', 'SM_Chiller_B', 'SM_StairRoom', 'SM_Pipes', 'SM_Aerial', 'SM_RoofLamp', 'SM_Sign', 'SM_CableTray', 'SM_Vents']      # roof_models.py
+new += bring([SAVED + 'Models/Roof/%s.fbx' % n for n in props], ROOT + '/Props', True, {**{k: 'M_Copter' + k for k in 'Pearl Petrol Flame Honey Rubber Carbon Alloy Steel Nickel Grip'.split()}, 'Concrete': 'M_KitConcrete', 'Lamp': 'M_LinkLight', 'Glow': 'M_Lamp'})
 new += bring([SAVED + 'Models/%s.fbx' % n for n in ('SM_SkyGarden', 'SM_FacadeCrane')], ROOT + '/Props', True, {'White': 'M_CopterPearl', 'Steel': 'M_CopterSteel', 'Dark': 'M_CopterRubber', 'Yellow': 'M_CopterHoney', 'Lamp': 'M_LinkLight', 'Stone': 'M_KitConcrete', 'Soil': 'M_Grass'}, True)      # grapple_models.py
+SMES = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+for n in ('SM_WaterTank', 'SM_WaterTank_B', 'SM_Chiller', 'SM_Chiller_B', 'SM_StairRoom'):      # one plain box each to bump into: he would snag on their open frames
+    m = unreal.load_asset(ROOT + '/Props/' + n)
+    if SMES.get_simple_collision_count(m) == 0: SMES.add_simple_collisions(m, unreal.ScriptCollisionShapeType.BOX); EAL.save_loaded_asset(m, False)
 COPTER = {**{k: 'M_Copter' + k for k in 'Petrol Pearl Flame Honey Rubber Carbon Blade Alloy Steel Nickel Grip Seat Webbing Hot BlueHeat Red Ice Jade'.split()}, 'Glass': 'M_CarLens'}
 new += bring([SAVED + 'Helicopter/split/SM_Airframe.fbx'], ROOT + '/Helicopter', True, COPTER); new += bring([SAVED + 'Helicopter/%s.fbx' % n for n in ('SM_Rotor', 'SM_TailRotor')], ROOT + '/Helicopter', True, {**COPTER, 'Jade': 'M_CopterHoney', 'Red': 'M_CopterFlame'}); new += bring([SAVED + 'Helicopter/split/SM_Glazing.fbx'], ROOT + '/Helicopter', False, COPTER)
 new += bring([SAVED + 'Models/%s.fbx' % n for n in ('SM_Rain', 'SM_Splashes', 'SM_Bolt')], ROOT + '/Weather', False, {'Bolt': 'M_Bolt'}); new += bring([SAVED + 'Models/SM_Chunk.fbx'], ROOT + '/Weather', True, {'Concrete': 'M_KitConcrete'})
@@ -108,13 +112,20 @@ for i, q in enumerate(plan):
         w = boxes['Wall_%d' % i]; w.static_mesh_component.set_editor_property('visible', False); wl = w.get_actor_location(); stand('SM_Wall_%02d' % i, wl.x / 100, wl.y / 100, yaw); lift(w, listing['SM_Wall_%02d' % i]['deck'])
     co, si, top, half, wide = math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), q['top'], s.x / 2, s.y / 2
     at = lambda u, v: (loc.x / 100 + u * co - v * si, loc.y / 100 + u * si + v * co)
-    u = -half + 14
+    u = -half + 14; dress = random.Random(100 + i)      # its own dice, so the big pieces stay where they were
+    taken = []
     while u < half - 14:                                      # keep both ends clear, for landing and for jumping
         side = rng.choice((-1, 1)); n = rng.choice(('SM_WaterTank', 'SM_Chiller', 'SM_Chiller', 'SM_StairRoom', 'SM_Pipes', 'SM_Pipes', None))
-        if n: put(gear[n], *at(u, side * (wide - sizes[n] - .3)), top, yaw + (0 if side < 0 else 180), 'Gear', solid=n != 'SM_Pipes')
+        taken += [(u, side)] if n else []
+        if n: put(gear[n + '_B' if n + '_B' in gear and dress.random() < .5 else n], *at(u, side * (wide - sizes[n] - .3)), top, yaw + (0 if side < 0 else 180), 'Gear', solid=n != 'SM_Pipes')
+        # the small things that lie between, close to the edge and out of his way
+        v = side * -1 * (wide - 1.5)
+        if dress.random() < .6: put(gear['SM_Vents'], *at(u + dress.uniform(-3, 3), v), top, yaw + dress.choice((0, 90, 180, 270)), 'Gear')
+        for k in range(3 if dress.random() < .55 else 0): put(gear['SM_CableTray'], *at(u - 4 + 4 * k, side * (wide - .55)), top, yaw, 'Gear')
         u += rng.uniform(9, 15)
     if i % 2: put(gear['SM_Aerial'], *at(rng.uniform(-half * .4, half * .4), rng.choice((-1, 1)) * (wide - .5)), top, yaw, 'Gear')
     for k, (u, v) in enumerate(((-half + 5, wide - .6), (half - 5, -wide + .6), (half - 5, wide - .6), (-half + 5, -wide + .6), (0, rng.choice((-1, 1)) * (wide - .6)))):
+        if k == 4: u = max((0, 3, -3, 6, -6, 9, -9), key=lambda q: min([abs(q - t) for t, z in taken if z * v > 0] + [6.5]))      # not right up against a machine, or its lamp burns it white
         x, y = at(u, v); a = put(gear['SM_RoofLamp'], x, y, top, yaw, 'Gear'); lamp(x, y, top + 1.5, WARM if i % 3 else WHITE, 170, 38, haze=.18)      # he lands right beside these: more haze than this and the picture turns white
     if i in (2, 5, 9, 12, 16, 19, 23):                       # a big lit sign facing him, off to the side
         x, y = at(half * .3, wide - .9); a = put(gear['SM_Sign'], x, y, top, yaw + 40 * (1 if i % 2 else -1) + 90, 'Gear', (1, 1, 1))
@@ -128,7 +139,7 @@ def sleepy(l, far=FAR): l.set_editor_property('max_draw_distance', far); l.set_e
 for kind, name in (('tree', 'RainTree_%d'), ('hedge', 'Hedge'), ('tropic', 'Tropic'), ('linkway', 'Linkway')):
     for x, y, yaw, size, k, away in street['put'][kind]: add(name % k if '%' in name else name, unreal.Transform(V(x * 100, y * 100, PATH * 100), R(roll=0, pitch=0, yaw=yaw), V(size, size, size)), (0, 0, 0, r.random()))
 for k, (x, y, yaw, size, _, away) in enumerate(street['put']['linkway']):
-    if k % 2: sleepy(lamp(x, y, 2.75, unreal.Color(r=255, g=224, b=184), 60, 11, 'Lamps').point_light_component, 16000)
+    if k % 2: sleepy(lamp(x, y, 2.75, unreal.Color(r=255, g=224, b=184), 20, 11, 'Lamps').point_light_component, 16000)
 for x, y, yaw, wide, _, away, lx, ly in street['put']['lamp']:
     add('StreetLamp', unreal.Transform(V(x * 100, y * 100, PATH * 100), R(roll=0, pitch=0, yaw=yaw), V(1, 1, 1)), (0, 1, 1, r.random())); sleepy(lamp(lx, ly, 8.6, unreal.Color(r=255, g=188, b=118), 420, 30, 'Lamps').point_light_component)
 for x, y, z, yaw, k, arm in street['poles']: add('SignalArm' if arm else 'Signal', unreal.Transform(V(x * 100, y * 100, z * 100), R(roll=0, pitch=0, yaw=yaw), V(1, 1, 1)), (*street['signals'][k][:3], r.random()))
@@ -138,7 +149,7 @@ for a in EAS.get_all_level_actors():
 hooks = sorted((a for a in EAS.get_all_level_actors() if isinstance(a, unreal.ChaseHookPoint)), key=lambda a: int(a.get_actor_label().split('_')[1])); assert len(hooks) == 2, len(hooks)
 for hook, name in zip(hooks, ('SM_SkyGarden', 'SM_FacadeCrane')):
     l, yaw = hook.get_actor_location(), plan[int(hook.get_actor_label().split('_')[1])]['yaw']; co, si = math.cos(math.radians(yaw)), math.sin(math.radians(yaw)); hx, hy, hz = l.x / 100, l.y / 100, l.z / 100
-    put(mesh(name, 'Props'), hx, hy, hz, yaw, 'Rope points', solid=True); hook.make_lamp(.22, 52, mat('M_Lamp')); at = lambda u, v: (hx + u * co - v * si, hy + u * si + v * co)
+    put(mesh(name, 'Props'), hx, hy, hz, yaw, 'Rope points', solid=True); hook.make_lamp(.13, 172, mat('M_Lamp')); at = lambda u, v: (hx + u * co - v * si, hy + u * si + v * co)
     def grow(piece, u, v, up, size): x, y = at(u, v); add(piece, unreal.Transform(V(x * 100, y * 100, (hz + up) * 100), R(roll=0, pitch=0, yaw=r.uniform(0, 360)), V(size, size, size)), (0, 0, 0, r.random()))
     def shine(u, v, up, cd, reach): x, y = at(u, v); lamp(x, y, hz + up, unreal.Color(r=255, g=214, b=160), cd, reach, 'Rope points', haze=.25)
     if name == 'SM_SkyGarden':
@@ -199,8 +210,8 @@ for k, v in dict(fog_density=0.028, fog_height_falloff=0.045, start_distance=150
 f.set_editor_property('fog_inscattering_luminance', C(0.030, 0.034, 0.042, 1)); f.set_editor_property('volumetric_fog_albedo', unreal.Color(r=200, g=214, b=235))
 post = EAS.spawn_actor_from_class(unreal.PostProcessVolume, V(0, 0, 0)); post.set_editor_property('unbound', True); post.set_folder_path(OWN + '/Sky'); s = post.get_editor_property('settings')
 def setting(k, v): s.set_editor_property('override_' + k, True); s.set_editor_property(k, v)
-setting('auto_exposure_method', unreal.AutoExposureMethod.AEM_MANUAL); setting('auto_exposure_apply_physical_camera_exposure', False); setting('auto_exposure_bias', 1.0)
-setting('bloom_intensity', 0.80); setting('vignette_intensity', 0.25); setting('motion_blur_amount', 0.35); setting('lumen_final_gather_quality', 1.0); setting('lumen_reflection_quality', 1.0); setting('lumen_max_trace_distance', 40000.0)
+setting('auto_exposure_method', unreal.AutoExposureMethod.AEM_MANUAL); setting('auto_exposure_apply_physical_camera_exposure', False); setting('auto_exposure_bias', 1.4)
+setting('bloom_intensity', 0.80); setting('vignette_intensity', 0.25); setting('motion_blur_amount', 0.22); setting('motion_blur_max', 1.6); setting('lumen_final_gather_quality', 1.0); setting('lumen_reflection_quality', 1.0); setting('lumen_max_trace_distance', 40000.0)
 setting('color_contrast', unreal.Vector4(1.06, 1.06, 1.06, 1)); setting('color_saturation', unreal.Vector4(1.04, 1.04, 1.04, 1)); s.set_editor_property('weighted_blendables', unreal.WeightedBlendables([unreal.WeightedBlendable(1.0, mat('M_LowCloud'))])); post.set_editor_property('settings', s)
 
 # --- the storm and the helicopter ---------------------------------------------------------------------------------

@@ -815,7 +815,7 @@ void AChaseHero::Tick(float DeltaSeconds)
 	ShedWater(DeltaSeconds);
 	UpdateDust(DeltaSeconds);
 	const FVector Wind = Weather.IsValid() ? Weather->GetWind() : FVector::ZeroVector;
-	Coat->Follow(DeltaSeconds, Wind);
+	Coat->Follow(DeltaSeconds, Wind * CoatWindShare);
 	Hair->SimulationSettings.ExternalForces.AirVelocity = Wind;
 	Hair->SimulationSettings.SimulationSetup.LinearVelocityScale = FMath::Min(HairSpeedShare, HairTopSpeed / FMath::Max(1.f, float(GetVelocity().Size())));
 }
@@ -1039,7 +1039,7 @@ void AChaseHero::UpdatePose(float DeltaSeconds)
 	{
 		const FQuat Base = GetBaseRotationOffset();
 		Body->SetLandingDip(ChaseMovement->IsMovingOnGround() ? GetDip() : 0.f);
-		Body->SetHeadTurn(FQuat::Slerp(FQuat::Identity, Base.Inverse() * BodyTilt.Inverse() * Base, HeadLevel));
+		Body->SetHeadTurn(FQuat(FVector::XAxisVector, FMath::DegreesToRadians(bWaitingToStomp ? HeadLift : 0.f)) * FQuat::Slerp(FQuat::Identity, Base.Inverse() * BodyTilt.Inverse() * Base, HeadLevel));
 	}
 }
 

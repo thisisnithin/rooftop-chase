@@ -11,4 +11,5 @@ class CLAUDEGAME_API AChaseGameMode : public AGameModeBase
 
 public:
 	AChaseGameMode();
+	virtual void StartPlay() override;
 };

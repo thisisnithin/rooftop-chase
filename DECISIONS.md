@@ -44,6 +44,13 @@
 - Every building within 400 m has real rooms (`FrontReach` in `ChaseCity`). They go up a piece at a time inside a small time allowance per frame, and the flat front goes only when all are there. Further off, windows are painted light.
 - Light inside rooms is worked out from the six ceiling panels in the material (`ROOM_LIGHT`), not traced: traced light arrived late and left the rooms dark, which made whole towers go dark as he came near. Far windows must show the same brightness (`Power` in `M_Glass`).
 - He throws the rope only at real parts of Singapore buildings: the rail under a sky garden and a window-cleaning crane (`grapple_models.py`). The catch points themselves never move.
+- The coat is one belted trench coat. The belt hides where the fitted top meets the simulated skirt. The skirt has a backstop (`Shell` in `ChaseCoat`), its flaps stay on their own side, and it can never rise far above the belt, or it turns inside out and stays there.
+- The storm reaches the coat only in part (`CoatWindShare`): a full gust blows as hard as his own sprint. `ChaseSound` copies that number.
+- The helicopter's searchlight follows him. It is what separates black leather from a black roof, so do not dim it.
+- Headlights follow the UN dipped-beam table (`GetDipped` in `ChaseTraffic`). The glow in `M_CarHead` uses the same sums.
+- Room materials (`M_Room...`) light themselves. Never put them on anything that is not in a room: the traffic lights glowed all over.
+- `ChaseDirector` films the opening and the ending. A stomp always cuts straight to the chase. `chase.Opening 0` skips it in tests.
+- After every `build_city.py`, call `place_sound(save=True)` from `make_sound.py`: the build clears the sound actor.
 - Test one copy of the game at a time, with the editor closed: each copy can take 25 GB.
 - People further than 160 m away are hidden and stop moving. The crowd had cost 2.6 ms.
 - Wind comes in sudden gusts (`ChaseWeather`). Rain, leaves and umbrellas all read the same gust.

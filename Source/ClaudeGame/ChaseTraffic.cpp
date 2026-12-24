@@ -7,8 +7,12 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Engine/TextureLightProfile.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Math/Float16.h"
+#include "TextureResource.h"
 
 namespace
 {
@@ -33,11 +37,83 @@ namespace
 	constexpr float LitReach = 16000.f;			// cm from the camera
 	constexpr float LitFade = 4000.f;			// cm over which the lights fade in, so they never pop
 	constexpr float KeepLit = 0.8f;				// a car that has lights counts as this much nearer, so they do not jump about
-	constexpr float BeamReach = 3800.f;			// cm
-	constexpr float BeamDip = 4.f;				// degrees below level, as dipped headlights are
+	constexpr float BeamReach = 5500.f;			// cm
+	constexpr float BeamAxis = 8.f;				// degrees below level that the light points. Only the middle of its cone: where the beam ends is up to GetDipped
+	constexpr float BeamInner = 26.f;			// degrees, half the cone
+	constexpr float BeamOuter = 44.f;
+	constexpr int32 BeamCells = 1024;			// 0.18 degrees each, so the cut-off stays sharp
+	constexpr float BeamPeak = 18400.f;			// cd, the most GetDipped gives. The same in M_CarHead
+	constexpr float BeamHaze = 0.04f;			// rain is thinner than fog: a beam shows, but never as a white wall
+	constexpr float HazeNear = 1500.f;			// cm; cars this close together light the same air
+	constexpr float HazeShare = 0.35f;			// how much each such neighbour takes off the haze of a car
 	constexpr int32 SolidCars = 20;
 	constexpr float SolidReach = 5000.f;		// cm from the hero
 	constexpr float HideFrom = 15000.f;			// cm; a car that leaves the map comes back in at least this far from the camera
+
+	/**
+	 * Candela that a real dipped headlight sends Kerb degrees towards the kerb and Up degrees above level.
+	 * Kept inside the limits for a class B passing beam in UN Regulation No. 112, 6.2.4, mirrored for driving on the left:
+	 * 10100 or more at 0.57 down 1.15 to the kerb, 350 or less at 0.57 up 3.43 towards oncoming drivers, 625 or less in zone III above.
+	 */
+	float GetDipped(float Kerb, float Up)
+	{
+		// Level and 1% down on the side of oncoming drivers, rising at 15 degrees towards the kerb.
+		const float Cut = -0.57f + 0.268f * FMath::Clamp(Kerb, 0.f, 5.86f);
+		const float Drop = Cut - Up;
+		const float Wide = FMath::Exp(-FMath::Square((Kerb - 1.f) / 5.f)) + 0.16f * FMath::Exp(-FMath::Square(Kerb / 22.f));
+		const float Main = 16000.f * Wide * FMath::SmoothStep(-0.1f, 0.3f, Drop) / (1.f + FMath::Pow(FMath::Max(Drop, 0.f) / 3.f, 1.5f));
+		const float Stray = 330.f * FMath::Exp(-FMath::Max(-Drop, 0.f) / 4.f) * FMath::Exp(-FMath::Square(Kerb / 25.f)) + 40.f;
+		return Main + Stray;
+	}
+
+	/** The beam as a light profile. Across: 0 to 180 degrees off the way the light points. Down: once round it, the way ComputeLightProfileMultiplier reads it. */
+	UTextureLightProfile* MakeBeam()
+	{
+		// The engine keeps profiles at 256 cells, 0.7 degrees each, which would blur the cut-off.
+		if (IConsoleVariable* Cells = IConsoleManager::Get().FindConsoleVariable(TEXT("r.IESAtlas.Resolution")))
+		{
+			Cells->Set(BeamCells, ECVF_SetByGameSetting);
+		}
+		TArray<FFloat16> Shares;
+		Shares.SetNumZeroed(BeamCells * BeamCells);
+		const FRotator Down(-BeamAxis, 0.f, 0.f);
+		ParallelFor(BeamCells, [&Shares, &Down](int32 Row)
+		{
+			const float Round = ((Row + 0.5f) / BeamCells - 0.5f) * 2.f * UE_PI;
+			for (int32 Column = 0; Column < BeamCells; ++Column)
+			{
+				const float Off = (Column + 0.5f) / BeamCells * UE_PI;
+				if (Off > FMath::DegreesToRadians(BeamOuter + 2.f))
+				{
+					break;
+				}
+				const FVector Way = Down.RotateVector(FVector(FMath::Cos(Off), FMath::Sin(Off) * FMath::Cos(Round), FMath::Sin(Off) * FMath::Sin(Round)));
+				const float Up = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(static_cast<float>(Way.Z), -1.f, 1.f)));
+				const float Kerb = -FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(Way.Y), static_cast<float>(Way.X)));
+				Shares[Row * BeamCells + Column] = FFloat16(GetDipped(Kerb, Up) / BeamPeak);
+			}
+		});
+		UTextureLightProfile* Made = NewObject<UTextureLightProfile>(GetTransientPackage(), NAME_None, RF_Transient);
+		Made->SetPlatformData(new FTexturePlatformData());
+		Made->GetPlatformData()->SizeX = BeamCells;
+		Made->GetPlatformData()->SizeY = BeamCells;
+		Made->GetPlatformData()->SetNumSlices(1);
+		Made->GetPlatformData()->PixelFormat = PF_R16F;
+		FTexture2DMipMap* Mip = new FTexture2DMipMap(BeamCells, BeamCells, 1);
+		Made->GetPlatformData()->Mips.Add(Mip);
+		const int64 Bytes = static_cast<int64>(Shares.Num()) * sizeof(FFloat16);
+		Mip->BulkData.Lock(LOCK_READ_WRITE);
+		FMemory::Memcpy(Mip->BulkData.Realloc(Bytes), Shares.GetData(), Bytes);
+		Mip->BulkData.Unlock();
+		Made->bNotOfflineProcessed = true;
+		Made->SRGB = false;
+		Made->CompressionSettings = TC_HDR;
+		Made->AddressX = TA_Clamp;
+		Made->AddressY = TA_Clamp;
+		Made->TextureMultiplier = 1.f;			// the profile only shapes the light: HeadBrightness is its brightest point
+		Made->UpdateResource();
+		return Made;
+	}
 }
 
 AChaseTraffic::AChaseTraffic()
@@ -168,6 +244,7 @@ void AChaseTraffic::BeginPlay()
 		ChooseNext(Car);
 	}
 	Pushes.SetNumZeroed(Cars.Num());
+	Beam = MakeBeam();
 	for (int32 Index = 0; Index < LitCars; ++Index)
 	{
 		for (int32 Side = 0; Side < 2; ++Side)
@@ -178,10 +255,11 @@ void AChaseTraffic::BeginPlay()
 			Head->SetIntensityUnits(ELightUnits::Candelas);
 			Head->SetLightColor(FLinearColor(1.f, 0.93f, 0.82f));
 			Head->SetAttenuationRadius(BeamReach);
-			Head->SetInnerConeAngle(9.f);
-			Head->SetOuterConeAngle(34.f);
+			Head->SetInnerConeAngle(BeamInner);
+			Head->SetOuterConeAngle(BeamOuter);
+			Head->SetIESTexture(Beam);
 			Head->SetSourceRadius(6.f);
-			Head->SetVolumetricScatteringIntensity(0.12f);		// rain is thinner than fog: a beam shows, but never as a white wall
+			Head->SetVolumetricScatteringIntensity(BeamHaze);
 			Head->SetVisibility(false);
 			Head->RegisterComponent();
 			HeadLights.Add(Head);
@@ -574,6 +652,11 @@ void AChaseTraffic::PlaceLights()
 			Near.Emplace(Lit.Contains(Index) ? Away * KeepLit : Away, Index);
 		}
 	}
+	TArray<FVector, TInlineAllocator<256>> Neighbours;
+	for (const TPair<float, int32>& One : Near)
+	{
+		Neighbours.Add(Cars[One.Value].Place.GetLocation());
+	}
 	Near.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key < B.Key; });
 	if (Near.Num() > LitCars)
 	{
@@ -605,12 +688,21 @@ void AChaseTraffic::PlaceLights()
 		const FChaseCar& Car = Cars[Lit[Slot]];
 		const FChaseCarModel& Model = Models[Car.Model];
 		const float Share = FMath::Clamp((LitReach - FVector::Dist(Eye, Car.Place.GetLocation())) / LitFade, 0.f, 1.f);
-		const FQuat Aim = Car.Place.GetRotation() * FRotator(-BeamDip, 0.f, 0.f).Quaternion();
+		const FQuat Aim = Car.Place.GetRotation() * FRotator(-BeamAxis, 0.f, 0.f).Quaternion();
+		// In a queue the beams light the same air many times over, so each car adds less to it.
+		float Crowd = -1.f;			// it finds itself too
+		for (const FVector& Neighbour : Neighbours)
+		{
+			const float Away = FVector::DistSquared(Neighbour, Car.Place.GetLocation());
+			Crowd += Away < FMath::Square(3.f * HazeNear) ? FMath::Exp(-Away / FMath::Square(HazeNear)) : 0.f;
+		}
+		const float Haze = BeamHaze / (1.f + HazeShare * FMath::Max(Crowd, 0.f));
 		for (int32 Side = 0; Side < 2; ++Side)
 		{
 			const FVector Lamp = Model.HeadLamp * FVector(1.f, Side ? -1.f : 1.f, 1.f);
 			HeadLights[Slot * 2 + Side]->SetWorldLocationAndRotation(Car.Place.TransformPosition(Lamp), Aim);
 			HeadLights[Slot * 2 + Side]->SetIntensity(HeadBrightness * Share);
+			HeadLights[Slot * 2 + Side]->SetVolumetricScatteringIntensity(Haze);
 		}
 		TailLights[Slot]->SetWorldLocation(Car.Place.TransformPosition(Model.TailLamp * FVector(1.f, 0.f, 1.f)));
 		TailLights[Slot]->SetIntensity(TailBrightness * FMath::Lerp(1.f, 4.5f, Car.Braking) * Share);

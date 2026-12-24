@@ -42,6 +42,7 @@ namespace
 	constexpr float EyeSpeedMax = 9000.f;		// cm/s; a cut to another place is not wind
 	constexpr float RainFall = 1150.f;			// cm/s straight down for the slowest drops
 	constexpr double RainWrap = 28000.0;		// cm; both rain boxes (1750 and 5600) fit in it a whole number of times, so drops never jump
+	TAutoConsoleVariable<float> GustTest(TEXT("chase.Gust"), -1.f, TEXT("Holds the gust here, 0 to 1. Below 0 the weather decides."));
 	constexpr float GustRise = 3.2f;			// 1/s: gusts hit suddenly and let go slowly
 	constexpr float GustDrop = 0.9f;
 	constexpr float BoltNear = 70000.f;			// cm from the camera to a strike
@@ -219,6 +220,10 @@ void AChaseWeather::UpdateWind(float DeltaSeconds)
 	const float Now = GetWorld()->GetTimeSeconds();
 	const float Goal = GustGoal * (1.f + 0.18f * FMath::Sin(5.3f * Now) + 0.12f * FMath::Sin(8.9f * Now));
 	Gust = FMath::Lerp(Gust, Goal, 1.f - FMath::Exp(-(Goal > Gust ? GustRise : GustDrop) * DeltaSeconds));
+	if (GustTest.GetValueOnGameThread() >= 0.f)
+	{
+		Gust = GustTest.GetValueOnGameThread();
+	}
 	const FVector Fall = Wind * (1.f + (GustForce - 1.f) * Gust) - FVector::UpVector * RainFall;
 	// The way the rain has fallen so far is added up here, so a change of wind bends its path and never makes it jump.
 	RainGone += Fall * DeltaSeconds;
@@ -242,7 +247,9 @@ void AChaseWeather::UpdateLightning(float DeltaSeconds)
 		NextFlash = FMath::FRandRange(FlashWait.X, FlashWait.Y);
 		const APlayerController* Player = GetWorld()->GetFirstPlayerController();
 		const float Facing = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraRotation().Yaw : 0.f;
-		const float Yaw = Facing + (FMath::FRand() < BoltAhead ? FMath::FRandRange(-BoltSpread, BoltSpread) : FMath::FRandRange(0.f, 360.f));
+		const float Yaw = AskedYaw.IsSet() ? AskedYaw.GetValue() : Facing + (FMath::FRand() < BoltAhead ? FMath::FRandRange(-BoltSpread, BoltSpread) : FMath::FRandRange(0.f, 360.f));
+		FlashPower = AskedYaw.IsSet() ? 1.f : FlashPower;
+		AskedYaw.Reset();
 		const FVector Way = FRotator(0.f, Yaw, 0.f).Vector();
 		Bolt->SetWorldLocationAndRotation(FVector(Eye.X, Eye.Y, 0.f) + Way * FMath::FRandRange(BoltNear, BoltFar), FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f));
 		// The flash comes from where the bolt is.

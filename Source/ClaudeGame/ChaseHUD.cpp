@@ -1,4 +1,5 @@
 #include "ChaseHUD.h"
+#include "ChaseDirector.h"
 #include "ChaseHero.h"
 #include "ChaseHelicopter.h"
 #include "ChaseMovementComponent.h"
@@ -51,14 +52,7 @@ void AChaseHUD::DrawChase(const AChaseRoute& Route, float Size)
 {
 	const float MidX = Canvas->ClipX * 0.5f;
 	const EChaseState State = Route.GetState();
-	if (State == EChaseState::Caught)
-	{
-		DrawLabel(TEXT("GOT IT"), MidX, Canvas->ClipY * 0.16f, 5.f * Size, FLinearColor(1.f, 0.9f, 0.6f), true);
-		DrawLabel(FString::Printf(TEXT("%s    falls %d    best %s"), *ToClock(Route.GetRunTime()), Route.GetFails(), *ToClock(Route.GetBestTime())), MidX, Canvas->ClipY * 0.26f, 2.4f * Size, FLinearColor::White, true);
-		DrawLabel(TEXT("R  -  run it again"), MidX, Canvas->ClipY * 0.86f, 2.2f * Size, FLinearColor::White, true);
-		return;
-	}
-	if (State == EChaseState::Waiting)
+	if (State == EChaseState::Caught || State == EChaseState::Waiting)
 	{
 		return;
 	}
@@ -98,6 +92,37 @@ void AChaseHUD::DrawChase(const AChaseRoute& Route, float Size)
 	}
 }
 
+void AChaseHUD::DrawScene(const AChaseDirector& Scene, float Size)
+{
+	constexpr float BarHigh = 0.115f;		// share of the picture under each black bar
+	const float MidX = Canvas->ClipX * 0.5f;
+	if (Scene.GetDarkness() > 0.f)
+	{
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, Scene.GetDarkness()), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+	}
+	const float High = Canvas->ClipY * BarHigh * FMath::InterpEaseInOut(0.f, 1.f, Scene.GetBars(), 2.f);
+	DrawRect(FLinearColor::Black, 0.f, 0.f, Canvas->ClipX, High);
+	DrawRect(FLinearColor::Black, 0.f, Canvas->ClipY - High, Canvas->ClipX, High);
+	const float Opening = Scene.GetOpeningTime();
+	if (Opening >= 0.f)
+	{
+		const float Shown = FMath::Clamp((Opening - 3.f) / 1.5f, 0.f, 0.75f);
+		DrawLabel(TEXT("RIGHT MOUSE  -  STOMP"), MidX, Canvas->ClipY - High * 0.68f, 1.7f * Size, FLinearColor(1.f, 1.f, 1.f, Shown), true);
+	}
+	const float Ending = Scene.GetEndingTime();
+	const AChaseRoute* Route = ChaseRoute.Get();
+	if (Ending > 9.5f && Route)
+	{
+		const float Shown = FMath::Clamp((Ending - 9.5f) / 1.5f, 0.f, 1.f);
+		DrawLabel(TEXT("GOT IT"), MidX, Canvas->ClipY * 0.36f, 6.f * Size, FLinearColor(1.f, 0.9f, 0.6f, Shown), true);
+		DrawLabel(FString::Printf(TEXT("%s        falls  %d        best  %s"), *ToClock(Route->GetRunTime()), Route->GetFails(), *ToClock(Route->GetBestTime())), MidX, Canvas->ClipY * 0.50f, 2.2f * Size, FLinearColor(1.f, 1.f, 1.f, Shown), true);
+	}
+	if (Ending > 2.5f)
+	{
+		DrawLabel(TEXT("R  -  run it again"), MidX, Canvas->ClipY - High * 0.68f, 1.7f * Size, FLinearColor(1.f, 1.f, 1.f, 0.75f), true);
+	}
+}
+
 void AChaseHUD::DrawHUD()
 {
 	Super::DrawHUD();
@@ -115,6 +140,19 @@ void AChaseHUD::DrawHUD()
 	{
 		const TActorIterator<AChaseRoute> Found(GetWorld());
 		ChaseRoute = Found ? *Found : nullptr;
+	}
+	if (!Director.IsValid())
+	{
+		const TActorIterator<AChaseDirector> Found(GetWorld());
+		Director = Found ? *Found : nullptr;
+	}
+	if (Director.IsValid() && (Director->GetBars() > 0.f || Director->GetDarkness() > 0.f || Director->GetEndingTime() >= 0.f))
+	{
+		DrawScene(*Director, Size);
+		if (Director->GetOpeningTime() >= 0.f || Director->GetEndingTime() >= 0.f)
+		{
+			return;		// a film has no meters on it
+		}
 	}
 	if (const AChaseRoute* Route = ChaseRoute.Get(); Route && Route->GetHelicopter())
 	{

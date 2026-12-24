@@ -37,7 +37,7 @@ public:
 	float Stiffness = 0.12f;
 	/** Share of the wind of his own running that reaches the coat. His body shelters it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coat", meta = (ClampMin = "0", ClampMax = "1"))
-	float Air = 0.35f;
+	float Air = 0.10f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Coat")
 	TObjectPtr<UMaterialInterface> Material;
 };
@@ -69,6 +69,7 @@ private:
 		int32 B;
 		float Length;
 		float Give;			// m/N, 0 for a thread that does not stretch
+		bool bShape = false;	// a long tie that keeps the skirt round
 	};
 	struct FLimb
 	{
@@ -105,6 +106,10 @@ private:
 	TArray<FVector> Speeds;			// cm/s
 	TArray<FVector> Pins;
 	TArray<FVector> OldPins;
+	TArray<FVector> Shell;			// where the upper skirt would hang if it moved with his hips, and which way is out
+	TArray<FVector> OldShell;
+	TArray<FVector> ShellOut;
+	FMatrix ByHips = FMatrix::Identity;
 	TArray<FVector> Normals;
 	TArray<FThread> Threads;
 	TArray<FLimb> Limbs;

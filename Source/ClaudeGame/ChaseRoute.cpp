@@ -14,6 +14,9 @@ namespace
 	constexpr float ArriveTime = 1.5f;			// seconds over which it slows into the hover
 	constexpr float ExitForward = 1600.f;		// cm/s; carrying him away at the end
 	constexpr float ExitUp = 900.f;
+	constexpr float ExitHeight = 5200.f;		// cm above the street, under the haze, for that first part
+	constexpr float OpenAirDistance = 6000.f;	// cm from the end of the route: no tower stands ahead from there
+	constexpr float ExitLevel = 13.f;			// s it stays under the cloud first, low over the city, when the way is clear
 	constexpr float ExitEase = 0.6f;
 	constexpr float HoverDistance = 300.f;		// cm from the end of the route that counts as hovering
 	constexpr float CatchDip = 700.f;			// cm/s it is pulled down when he catches hold
@@ -101,6 +104,8 @@ void AChaseRoute::Tick(float DeltaSeconds)
 			State = EChaseState::Caught;
 			Helicopter->TakeWeight(MeetBar.Get());
 			ExitVelocity = LastVelocity - FVector(0.f, 0.f, CatchDip);
+			CaughtAge = 0.f;
+			bOpenAir = FlownDistance >= RouteLength - OpenAirDistance;
 			bMeeting = false;
 			BestTime = BestTime > 0.f ? FMath::Min(BestTime, RunTime) : RunTime;
 			UE_LOG(LogChase, Display, TEXT("Caught the helicopter in %.1f s with %d falls."), RunTime, Fails);
@@ -153,7 +158,8 @@ void AChaseRoute::FlyHelicopter(float DeltaSeconds, bool bSnap)
 {
 	if (State == EChaseState::Caught)
 	{
-		const FVector Away = Helicopter->GetActorForwardVector() * ExitForward + FVector(0.f, 0.f, ExitUp);
+		CaughtAge += DeltaSeconds;
+		const FVector Away = Helicopter->GetActorForwardVector().GetSafeNormal2D() * ExitForward + FVector(0.f, 0.f, bOpenAir && CaughtAge < ExitLevel ? FMath::Clamp((ExitHeight - Helicopter->GetActorLocation().Z) * 0.6f, -1100.f, 300.f) : ExitUp);
 		ExitVelocity = FMath::Lerp(ExitVelocity, Away, 1.f - FMath::Exp(-ExitEase * DeltaSeconds));
 		Helicopter->Fly(Helicopter->GetActorLocation() + ExitVelocity * DeltaSeconds, ExitVelocity, Away, DeltaSeconds, false);
 		return;

@@ -17,7 +17,20 @@ namespace
 	constexpr float TurnLength = 70.f;			// cm walked while turning round at the end of the way
 	constexpr float FaceYaw = -90.f;			// degrees; people are modelled looking along +Y
 	constexpr float GustTip = 16.f;				// degrees an umbrella is pushed over by the strongest gust
+	constexpr float ClothReach = 2500.f;		// cm from the camera; past it nobody can see cloth move. A little more than in WIND of make_people.py
 	const FName HandBone(TEXT("hand_r"));
+
+	/** The parts of the body that sleeves and trouser legs hang round, and where the cloth materials read which way each one points. */
+	struct FLimb
+	{
+		FName Upper;
+		FName Lower;
+		int32 Data;
+	};
+	const FLimb Limbs[] = {
+		{ TEXT("upperarm_l"), TEXT("lowerarm_l"), 4 }, { TEXT("lowerarm_l"), TEXT("hand_l"), 8 },
+		{ TEXT("upperarm_r"), TEXT("lowerarm_r"), 12 }, { TEXT("lowerarm_r"), TEXT("hand_r"), 16 },
+		{ TEXT("calf_l"), TEXT("foot_l"), 20 }, { TEXT("calf_r"), TEXT("foot_r"), 24 } };
 }
 
 AChaseCrowd::AChaseCrowd()
@@ -75,6 +88,7 @@ void AChaseCrowd::BeginPlay()
 		Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Body->SetupAttachment(RootComponent);
 		Body->SetCullDistance(SeenFrom);
+		Body->SetWorldPositionOffsetDisableDistance(FMath::RoundToInt32(ClothReach));
 		Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 		Body->bEnableUpdateRateOptimizations = true;
 		Body->SetCustomPrimitiveDataFloat(0, FMath::Frac(Walker.Start * 0.6180f));		// which clothes, read by the cloth materials
@@ -132,6 +146,14 @@ void AChaseCrowd::Tick(float DeltaSeconds)
 			continue;
 		}
 		Bodies[Index]->SetWorldLocationAndRotation(Place, FRotator(0.f, Yaw + FaceYaw, 0.f));
+		if (FVector::DistSquared(Place, Eye) < FMath::Square(ClothReach))
+		{
+			// The cloth is blown straight away from the limb inside it, so it can never be pushed through it.
+			for (const FLimb& Limb : Limbs)
+			{
+				Bodies[Index]->SetCustomPrimitiveDataVector3(Limb.Data, (Bodies[Index]->GetSocketLocation(Limb.Upper) - Bodies[Index]->GetSocketLocation(Limb.Lower)).GetSafeNormal());
+			}
+		}
 		if (Walker.Copy != INDEX_NONE)
 		{
 			// Tipped a little into the walk, and pushed about by the wind.

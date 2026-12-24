@@ -47,7 +47,7 @@ namespace
 	{
 		return FMath::Clamp((bHome ? 0.85f : Hash(FVector2f(Seed, 7.f))) + (Hash(Plus(Room, Seed + 3.f)) - 0.5f) * 0.3f, 0.f, 1.f);
 	}
-	float GetPower(const FVector2f& Room, float Seed) { return 0.55f + 0.6f * Hash(Plus(Room, Seed + 21.f)); }
+	float GetPower(const FVector2f& Room, float Seed) { return 0.16f + 0.95f * FMath::Square(Hash(Plus(Room, Seed + 21.f))); }		// late at night most rooms are dim
 	float GetBlind(const FVector2f& Window, float Seed)
 	{
 		const float Draw = Hash(Plus(Window, Seed + 9.f));

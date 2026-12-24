@@ -197,13 +197,20 @@ def dress(G):
     a0 = math.atan2(g0, 14.0); an = np.linspace(a0, 2 * math.pi - a0, COLUMNS); ring = fit(an); low = V[(G['leg'] | torso) & (V[:, 2] > 70) & (V[:, 2] < WAIST) & ~onarm]; la, lr = np.arctan2(low[:, 0], -(low[:, 1] - cy)) % (2 * math.pi), np.hypot(low[:, 0], low[:, 1] - cy); hips = np.array([max([r for r in lr[abs((la - a + math.pi) % (2 * math.pi) - math.pi) < .12]] or [15.]) for a in an]) + 1.8
     for _ in range(6): hips = np.maximum(hips, (np.pad(hips, 1, 'edge')[:-2] + 2 * hips + np.pad(hips, 1, 'edge')[2:]) / 4)
     zs = np.linspace(TOP, HEM, int(round((TOP - HEM) / SPACE)) + 1); grid = []
-    for z in zs: rad = np.maximum(ring - .2, ring + (np.maximum(hips, ring) - ring) * smooth(WAIST - 1, WAIST - 16, z)) + max(0, WAIST - 4 - z) * (.24 + .10 * np.cos(an - math.pi)); rad = rad + smooth(WAIST - 5, HEM + 12, z) * (2.8 * np.sin(an * 9 + .8 * np.sin(an * 2)) + 1.6 * np.sin(an * 14 + 1.3)) * np.clip(np.sin((an - an[0]) / (an[-1] - an[0]) * math.pi) * 4, 0, 1); a1 = .02 + (a0 + .05 - .02) * smooth(WAIST - 24, WAIST - 60, z); az = a1 + (an - a0) / (2 * math.pi - 2 * a0) * (2 * math.pi - 2 * a1); rad = np.interp(az, an, rad); grid.append(np.stack([np.sin(az) * rad, cy - np.cos(az) * rad, np.full(COLUMNS, z)], 1))
+    for z in zs: rad = np.maximum(ring - .2, ring + (np.maximum(hips, ring) - ring) * smooth(WAIST - 2, WAIST - 11, z)) + max(0, WAIST - 6 - z) * (.10 + .07 * np.cos(an - math.pi)); rad = rad + smooth(WAIST - 5, HEM + 12, z) * (1.6 * np.sin(an * 9 + .8 * np.sin(an * 2)) + .8 * np.sin(an * 14 + 1.3)) * np.clip(np.sin((an - an[0]) / (an[-1] - an[0]) * math.pi) * 4, 0, 1); a1 = .02 + 1.02 * smooth(WAIST - 7, WAIST - 58, z); az = a1 + (an - a0) / (2 * math.pi - 2 * a0) * (2 * math.pi - 2 * a1); rad = np.interp(az, an, rad); grid.append(np.stack([np.sin(az) * rad, cy - np.cos(az) * rad, np.full(COLUMNS, z)], 1))
     json.dump(dict(columns=COLUMNS, rest=np.round(np.concatenate(grid) * (1, -1, 1), 3).tolist(), hair=(np.array(G['best'][1]) * (1, -1, 1)).tolist()), open(os.path.join(OUT, 'coat.json'), 'w')); G['LOOSE'] = np.concatenate(grid)
-    ab = np.linspace(.03, 2 * math.pi - .03, 121); rb = fit(ab); strip('Belt', [np.stack([np.sin(ab) * (rb + e), cy - np.cos(ab) * (rb + e), WAIST + dz + (.8 if dz < 0 else 0) * np.cos(ab)], 1) for e, dz in ((.1, -1.9), (.50, -1.7), (.46, -.6), (.44, .6), (.44, 1.7), (.05, 1.9))], 'Trim', .2)
+    ab = np.linspace(.03, 2 * math.pi - .03, 121); rb = fit(ab); strip('Belt', [np.stack([np.sin(ab) * (rb + e), cy - np.cos(ab) * (rb + e), WAIST + dz + (.8 if dz < 0 else 0) * np.cos(ab)], 1) for e, dz in ((.1, -2.8), (.80, -2.5), (.86, -1.2), (.84, 0), (.86, 1.2), (.80, 2.5), (.05, 2.8))], 'Trim', .25)
+    # a trench coat's belt: a square steel buckle, a pointed end tucked through it, and loops that hold it to the coat
+    def round_(a, e, z): r = float(fit(a)) + e; return np.array((math.sin(a) * r, cy - math.cos(a) * r, WAIST + z + (.8 if z < 0 else 0) * math.cos(a)))
+    frame = [(math.cos(q), math.sin(q)) for q in np.linspace(0, 2 * math.pi, 41)]; frame = [(math.copysign(abs(c) ** .35, c), math.copysign(abs(s_) ** .35, s_)) for c, s_ in frame]
+    cord('Buckle', [round_(.115 * 2 * c, 1.55, 3.5 * s_) for c, s_ in frame], .36, 'Metal', 8); cord('Buckle', [round_(a, 1.62 + .35 * math.sin((a + .22) / .45 * math.pi), .1) for a in np.linspace(-.22, .23, 9)], .22, 'Metal', 8)
+    ta_ = np.linspace(-.20, 1.05, 46); tip = np.clip((1.05 - ta_) / .16, 0, 1); strip('BeltEnd', [np.array([round_(a, 1.28 + .10 * math.sin(a * 6) + .5 * max(0, a - .6), h * (.12 + .88 * t) - 1.1 * max(0, a - .45) ** 1.5) for a, t in zip(ta_, tip)]) for h in (-2.25, -2.0, 0, 2.0, 2.25)], 'Trim', .28)
+    for a in (-.62, .56, -1.72, 1.72, -2.55, 2.55): strip('BeltLoop', [np.array([round_(a + w_, e if abs(a - .56) > .01 else e + .75, z_) for e, z_ in ((.1, -3.6), (1.15, -3.3), (1.32, -1.5), (1.32, 1.5), (1.15, 3.3), (.1, 3.6))]) for w_ in (-.045, -.04, .04, .045)], 'Trim', .2)
     top_ = []; full = V[(torso | G['leg']) & ~onarm]      # the trousers' own waist, seen where the coat swings open
     for z in np.linspace(WAIST - 15, WAIST + 1, 9):
         b_ = full[abs(full[:, 2] - z) < 2]; ba_, br_ = np.arctan2(b_[:, 0], -(b_[:, 1] - cy)), np.hypot(b_[:, 0], b_[:, 1] - cy); r_ = np.array([max([r for r in br_[abs((ba_ - a + math.pi) % (2 * math.pi) - math.pi) < .16]] or [14.]) for a in AR]) + .75
         for _ in range(3): r_ = (np.roll(r_, 1) + 2 * r_ + np.roll(r_, -1)) / 4
+        r_ = np.minimum(r_, fit(AR) - 1.2 + .35 * max(0, WAIST - 5 - z))      # never wider than the coat over it
         top_.append(np.stack([np.sin(AR) * r_, cy - np.cos(AR) * r_, np.full(len(AR), z)], 1))
     TP, TT_ = ribbon(top_, True); out.append(finish('Waist', TP, outward(TP, TT_, TP.mean(0)), 'Trousers', .2))
     # --- what is hidden goes away, so nothing can poke through ---
@@ -258,7 +265,7 @@ def write(objects):
             for i, p in enumerate(P):
                 for _, j, d in trees[not bare].find_n(Vector(p), k): ww[i] += W[j] / (d + .4)
             ww /= ww.sum(1, keepdims=True)
-            if mat[0] in ('Coat', 'Trim') and P[:, 2].min() > 90: t = smooth(WAIST + 12, WAIST + 3, P[:, 2])[:, None] * (abs(P[:, 0]) < 26)[:, None]; sew = np.zeros(len(NAMES)); sew[pelvis] = sew[spine] = .5; ww = ww * (1 - t) + sew * t
+            if mat[0] in ('Coat', 'Trim', 'Metal') and P[:, 2].min() > 90: t = smooth(WAIST + 12, WAIST + 3, P[:, 2])[:, None] * (abs(P[:, 0]) < 26)[:, None]; sew = np.zeros(len(NAMES)); sew[pelvis] = sew[spine] = .5; ww = ww * (1 - t) + sew * t
             if P[:, 2].max() < 34:      # boots: the shaft goes with the calf, the ankle bends, the toes roll
                 s = 'l' if P[:, 0].mean() * MAN['foot_l'][0] > 0 else 'r'; up, roll = smooth(8.5, 15.5, P[:, 2]), smooth(-MAN['ball_l'][1] + 2.5, -MAN['ball_l'][1] - 2.5, P[:, 1]) * smooth(9, 6, P[:, 2]); ww[:] = 0; ww[:, INDEX['calf_' + s]] = up; ww[:, INDEX['foot_' + s]] = (1 - up) * (1 - roll); ww[:, INDEX['ball_' + s]] = (1 - up) * roll
             if o.name.startswith(('Stud', 'Epaulette')): ww[:] = ww.mean(0) if o.name.startswith('Stud') else ww

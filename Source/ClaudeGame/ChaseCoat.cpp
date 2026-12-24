@@ -10,6 +10,13 @@ using namespace UE::Geometry;
 
 namespace
 {
+	TAutoConsoleVariable<float> ShapeTest(TEXT("chase.CoatGive"), 1.f, TEXT("Times as much give in the ties that keep the skirt round."));
+	constexpr int32 ShellRows = 16;				// rows from the top that have a backstop: cloth that can never get behind it, so the front cannot slip through him
+	constexpr float ShellDeep = 1.2f;			// cm the backstop lies inside the cut at the waist
+	constexpr float ShellDeeper = 0.55f;		// cm more for every row further down
+	constexpr float FlapAhead = 7.f;			// cm in front of his hips that a flap may reach: the weight in the hem keeps it beside his legs
+	constexpr float FlapRise = 0.60f;			// how far above the waist cloth may fly, as a share of how far down it was cut. Any higher and the skirt turns inside out and stays there
+	constexpr float FlapAside = 0.45f;			// share of its cut distance from the middle that a flap always keeps, so it never crosses over
 	constexpr float StepTime = 1.f / 240.f;		// s; short steps keep the threads stiff
 	constexpr int32 MaxSteps = 24;
 	constexpr float LongestFrame = 0.1f;		// s; after a longer stall the coat is carried along for the rest of it
@@ -29,7 +36,7 @@ namespace
 		{ TEXT("calf_l"), TEXT("foot_l"), 9.8f, 9.4f }, { TEXT("calf_r"), TEXT("foot_r"), 9.8f, 9.4f },
 		{ TEXT("foot_l"), TEXT("ball_l"), 6.2f, 5.f }, { TEXT("foot_r"), TEXT("ball_r"), 6.2f, 5.f },
 		{ TEXT("thigh_l"), TEXT("thigh_r"), 13.2f, 13.2f },
-		{ TEXT("lowerarm_l"), TEXT("hand_l"), 5.f, 4.f }, { TEXT("lowerarm_r"), TEXT("hand_r"), 5.f, 4.f },
+		// No arms: hands held behind his back would catch the skirt and drag its front open.
 	};
 }
 
@@ -89,6 +96,7 @@ void UChaseCoat::Wear(USkeletalMeshComponent* InBody, UChaseCoatShape* InShape)
 		}
 	};
 	const float Bend = FMath::Lerp(0.05f, 0.0002f, Shape->Stiffness);
+	const float Hold = FMath::Lerp(16.f, 0.05f, Shape->Stiffness);
 	for (int32 Row = 0; Row < Rows; ++Row)
 	{
 		for (int32 Column = 0; Column < Columns; ++Column)
@@ -106,6 +114,11 @@ void UChaseCoat::Wear(USkeletalMeshComponent* InBody, UChaseCoatShape* InShape)
 			}
 			if (Row + 2 < Rows) { Tie(Here, Point(Row + 2, Column), Bend); }
 			if (Column + 2 < Columns) { Tie(Here, Point(Row, Column + 2), Bend); }
+			// Leather cut on the round keeps its curve. Without these long ties the skirt sinks in between his legs and looks like trousers.
+			for (const int32 Span : { 7, 14 })
+			{
+				if (Column + Span < Columns && Row >= Shape->SewnRows) { Tie(Here, Point(Row, Column + Span), Hold); Threads.Last().bShape = true; }
+			}
 		}
 	}
 	for (int32 Row = Shape->SewnRows; Row < FMath::Min(Shape->ZippedRows, Rows); ++Row)		// the zip holds the two front edges together
@@ -172,12 +185,25 @@ void UChaseCoat::Wear(USkeletalMeshComponent* InBody, UChaseCoatShape* InShape)
 
 void UChaseCoat::PlacePins()
 {
-	const FMatrix ByHips = HipsBind * Body->GetBoneTransform(Hips).ToMatrixWithScale();
+	ByHips = HipsBind * Body->GetBoneTransform(Hips).ToMatrixWithScale();
 	const FMatrix ByWaist = WaistBind * Body->GetBoneTransform(Waist).ToMatrixWithScale();
 	Pins.SetNum(Rows * Columns);
 	for (int32 Index = 0; Index < Shape->SewnRows * Columns; ++Index)
 	{
 		Pins[Index] = (FVector(ByHips.TransformPosition(Shape->Rest[Index])) + FVector(ByWaist.TransformPosition(Shape->Rest[Index]))) * 0.5;
+	}
+	Shell.SetNum(FMath::Min(ShellRows, Rows) * Columns);
+	ShellOut.SetNum(Shell.Num());
+	for (int32 Row = 0; Row * Columns < Shell.Num(); ++Row)
+	{
+		const FVector Axis = (Shape->Rest[Point(Row, 0)] + Shape->Rest[Point(Row, Columns - 1)]) * 0.25 + Shape->Rest[Point(Row, Columns / 2)] * 0.5;
+		for (int32 Column = 0; Column < Columns; ++Column)
+		{
+			const FVector& Cut = Shape->Rest[Point(Row, Column)];
+			const FVector Out = (Cut - Axis).GetSafeNormal2D();
+			Shell[Point(Row, Column)] = FVector(ByHips.TransformPosition(Cut - Out * (ShellDeep + ShellDeeper * Row)));
+			ShellOut[Point(Row, Column)] = FVector(ByHips.TransformVector(Out)).GetSafeNormal();
+		}
 	}
 }
 
@@ -197,13 +223,13 @@ void UChaseCoat::Reset()
 	PlacePins();
 	PlaceLimbs();
 	PlaceLimbs();
-	const FMatrix ByHips = HipsBind * Body->GetBoneTransform(Hips).ToMatrixWithScale();
 	Places.SetNum(Rows * Columns);
 	for (int32 Index = 0; Index < Places.Num(); ++Index)
 	{
 		Places[Index] = Index < Shape->SewnRows * Columns ? Pins[Index] : FVector(ByHips.TransformPosition(Shape->Rest[Index]));
 	}
 	OldPins = Pins;
+	OldShell = Shell;
 	Before = Places;
 	Speeds.Init(FVector::ZeroVector, Places.Num());
 	bReady = true;
@@ -216,6 +242,7 @@ void UChaseCoat::Follow(float DeltaSeconds, const FVector& Wind)
 		return;
 	}
 	OldPins = Pins;
+	OldShell = Shell;
 	PlacePins();
 	PlaceLimbs();
 	if ((Pins[0] - OldPins[0]).SizeSquared() > FMath::Square(FMath::Max(Jump, 6000.f * DeltaSeconds)))
@@ -229,6 +256,10 @@ void UChaseCoat::Follow(float DeltaSeconds, const FVector& Wind)
 		{
 			Places[Index] += Carried;
 			OldPins[Index] += Carried;
+			if (OldShell.IsValidIndex(Index))
+			{
+				OldShell[Index] += Carried;
+			}
 		}
 		for (FLimb& Limb : Limbs)
 		{
@@ -306,6 +337,7 @@ void UChaseCoat::Step(float Seconds, float Share, float Slice, const FVector& Wi
 	}
 
 	const float Light = 1.f / PointWeight;
+	const float ShapeGive = ShapeTest.GetValueOnGameThread();
 	for (int32 Pass = 0; Pass < 2; ++Pass)
 	{
 		for (int32 Turn = 0; Turn < Threads.Num(); ++Turn)
@@ -319,13 +351,34 @@ void UChaseCoat::Step(float Seconds, float Share, float Slice, const FVector& Wi
 			{
 				continue;
 			}
-			const double Pull = (Long - Thread.Length) / (WeightA + WeightB + Thread.Give / (Seconds * Seconds)) / Long;
+			const double Pull = (Long - Thread.Length) / (WeightA + WeightB + Thread.Give * (Thread.bShape ? ShapeGive : 1.f) / (Seconds * Seconds)) / Long;
 			Line *= Pull;
 			Places[Thread.A] += Line * WeightA;
 			Places[Thread.B] -= Line * WeightB;
 		}
 	}
 
+	// The flaps below the zip stay on their own side and out of the way of his legs.
+	const FMatrix ToCut = ByHips.Inverse();
+	for (int32 Index = Shape->ZippedRows * Columns; Index < Places.Num(); ++Index)
+	{
+		const FVector& Cut = Shape->Rest[Index];
+		FVector Here = ToCut.TransformPosition(Places[Index] + (Pins[0] - OldPins[0]) * (1.0 - Share));
+		const FVector Was = Here;
+		Here.Y = FMath::Min(Here.Y, FMath::Max(Cut.Y, 0.0) + FlapAhead);
+		const double Waistline = Shape->Rest[0].Z;
+		const double Ceiling = Waistline - 3.0 + (Waistline - Cut.Z) * FlapRise * (0.75 + 0.6 * FMath::PerlinNoise2D(FVector2D((Index % Columns) * 0.09, Age * 1.9)));
+		Here.Z -= FMath::Max(0.0, Here.Z - Ceiling) * 0.4;
+		if (Cut.Y > -12.0 && Here.Y > -14.0)		// once it streams out behind him it may go where it likes
+		{
+			const double Side = Cut.X < 0.0 ? -1.0 : 1.0;
+			Here.X = Side * FMath::Max(Here.X * Side, FMath::Abs(Cut.X) * FlapAside);
+		}
+		if (!Here.Equals(Was, 1.e-3))
+		{
+			Places[Index] += FVector(ByHips.TransformVector(Here - Was)) * 0.5;
+		}
+	}
 	for (const FLimb& Limb : Limbs)
 	{
 		const FVector A = FMath::Lerp(Limb.WasA, Limb.A, double(Share));
@@ -344,6 +397,14 @@ void UChaseCoat::Step(float Seconds, float Share, float Slice, const FVector& Wi
 				Places[Index] += Off * (Radius / FMath::Sqrt(Near) - 1.0);
 				Places[Index] -= (Places[Index] - Before[Index] - Carry) * (Grip * Seconds * 60.0);		// wet cloth drags along with the leg
 			}
+		}
+	}
+	for (int32 Index = Sewn; Index < Shell.Num(); ++Index)
+	{
+		const double Behind = (FMath::Lerp(OldShell[Index], Shell[Index], double(Share)) - Places[Index]).Dot(ShellOut[Index]);
+		if (Behind > 0.0)
+		{
+			Places[Index] += ShellOut[Index] * Behind;
 		}
 	}
 	for (int32 Index = Sewn; Index < Places.Num(); ++Index)

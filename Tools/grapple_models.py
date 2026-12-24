@@ -14,11 +14,24 @@ def beam(g, a, b, w, h, mat):
         g.add(v, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], mat, False)
 def catch(g, top):
     """The lifting beam the rope catches: a yellow box beam with a shackle at each end, on wires that go up to 'top'."""
-    g.box((0, 0, .20), (2.6, .30, .34), YELLOW); [g.box((x, 0, .20), (.26, .32, .36), DARK) for x in (-.85, -.42, .42, .85)]
-    for x in (-1.15, 1.15):
-        g.box((x, 0, .47), (.10, .22, .24), STEEL); g.tube([(x, -.09, .55), (x, 0, .72), (x, .09, .55)], .025, STEEL, 8)
-        for y in (-.07, .07): g.tube([(x, y, .6), (x * .55, y, top)], .013, STEEL, 6)
-    g.tube([(-.16, 0, .04), (-.13, 0, -.10), (0, 0, -.17), (.13, 0, -.10), (.16, 0, .04)], .035, STEEL, 10); g.tube([(0, 0, .37), (0, 0, .44)], .10, DARK, 14)
+    ring = lambda r, y, k=36: [(r * math.cos(math.tau * i / k), y, r * math.sin(math.tau * i / k)) for i in range(k)]
+    def plate(y, t, out):      # a steel cheek, rounded at both ends
+        p = [(.44 * math.cos(a), .44 * math.sin(a) + 1.16) for a in [math.pi * i / 14 for i in range(15)]] + [(.30 * math.cos(a), .30 * math.sin(a) + .66) for a in [math.pi + math.pi * i / 14 for i in range(15)]]
+        g.loft([[(x * k, y + d * out, 1.0 + (z - 1.0) * k) for x, z in p] for d, k in ((0, .97), (0, 1), (t, 1), (t + .012, .97))], YELLOW)
+    for side in (-1, 1):
+        plate(side * .17, .03, side); [g.tube([(x, side * .19, z), (x, side * .235, z)], r_, STEEL, 18) for x, z, r_ in ((0, 1.16, .10), (0, .64, .075), (-.30, 1.16, .032), (.30, 1.16, .032), (0, 1.48, .032), (-.19, .62, .032), (.19, .62, .032))]
+        for k in range(3): g.add([(x, side * .206, z) for x, z in ((-.30 + k * .2, .80), (-.20 + k * .2, .80), (-.10 + k * .2, .98), (-.20 + k * .2, .98))], [(0, 1, 2, 3)], DARK, False)      # warning stripes
+    for y in (-.085, .085):      # two pulley wheels with a groove for the wire
+        g.loft([[(x, y + d, 1.16 + z) for x, _, z in ring(r_, 0)] for d, r_ in ((-.055, .05), (-.055, .385), (-.02, .34), (.02, .34), (.055, .385), (.055, .05))], STEEL)
+        for x in (-.345, .345): g.tube([(x, y, 1.16), (x * .72, y, top)], .013, STEEL, 6)
+    g.box((0, 0, .60), (.30, .26, .16), STEEL); g.tube([(0, 0, .54), (0, 0, .46)], .105, STEEL, 20); g.tube([(0, 0, .47), (0, 0, .30)], .062, STEEL, 16)      # the swivel
+    bow = [(0, .34, .070), (.015, .25, .082), (.07, .16, .098), (.135, .05, .112), (.125, -.07, .120), (.04, -.165, .122), (-.075, -.175, .112), (-.175, -.105, .094), (-.215, 0, .070), (-.205, .085, .042), (-.185, .13, .016)]      # the forged hook: thick where it carries, thin at the point
+    rings = []
+    for i, (x, z, r_) in enumerate(bow):
+        a, b = bow[max(0, i - 1)], bow[min(len(bow) - 1, i + 1)]; t = math.atan2(b[1] - a[1], b[0] - a[0]); rings.append([(x - math.sin(t) * r_ * math.cos(u) * 1.15, r_ * .78 * math.sin(u), z + math.cos(t) * r_ * math.cos(u) * 1.15) for u in (math.tau * q / 16 for q in range(16))])
+    g.loft(rings, STEEL); g.tube([(-.005, 0, .235), (-.17, 0, .10)], .016, YELLOW, 8)      # and its safety catch
+    for a in range(4): u = math.tau * a / 4 + .785; g.tube([(.10 * math.cos(u), .10 * math.sin(u), 1.60), (.11 * math.cos(u), .11 * math.sin(u), 1.72), (.05 * math.cos(u), .05 * math.sin(u), 1.84)], .010, STEEL, 6)      # a caged lamp on top
+    g.tube([(0, 0, 1.56), (0, 0, 1.62)], .12, DARK, 18)
 def smooth(t): t = max(0, min(1, t)); return t * t * (3 - 2 * t)
 
 # --- the sky garden: a long boat-shaped deck, wide where it grows out of the towers -----------------------------------------

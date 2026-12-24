@@ -5,10 +5,12 @@ PATH, SAVED, HAIR = '/Game/Krrish/Hero/Body', ROOT + 'Saved/Chase/People/Hero/',
 # --- wet leather and cloth: grain, creases, drops that sit on it and runs of water --------------------------------
 SURFACE = """
 	struct S {
+		static float2 panel(float2 p) { float side = min(p.x, 150 - p.x); float2 best = side < 76 - p.y ? float2(side, p.y) : float2(76 - p.y, p.x); float at[4] = { 11.0, 36.0, 54.5, 75.0 }; for (int i = 0; i < 4; ++i) { float d = side - at[i]; if (abs(d) < abs(best.x)) best = float2(d, p.y); } return best; }		// the edges, and the seams that come down from the upper half
 		static float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
 		static float noise(float2 p) { float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f); return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x), lerp(hash(i + float2(0, 1)), hash(i + 1), f.x), f.y); }
 		static float cell(float2 p) { float2 i = floor(p), f = frac(p); float a = 9, b = 9; for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) { float2 o = float2(x, y); float d = length(o + float2(hash(i + o), hash(i + o + 57)) - f); if (d < a) { b = a; a = d; } else b = min(b, d); } return saturate((b - a) * 3); }
 		static float bead(float2 p, float size, out float on) { float2 i = floor(p / size), f = frac(p / size) - 0.5; float r = 0.10 + 0.24 * hash(i + 3); float2 o = (float2(hash(i), hash(i + 91)) - 0.5) * (1 - 2 * r); float k = 1 - dot(f - o, f - o) / (r * r); on = step(0.45, hash(i + 17)) * saturate(k * 6); return sqrt(saturate(k)) * r * size * on; }
+		static float crease(float2 p) { float2 q = p + float2(3.5 * noise(p * 0.11), 3 * noise(p * 0.13 + 5)); return 0.60 * noise(float2(q.x * 0.26, q.y * 0.070)) + 0.26 * noise(float2(q.x * 0.5 + q.y * 0.22, q.y * 0.26 - q.x * 0.1)) + 0.09 * noise(q * 0.95); }
 		static float high(float2 p, float2 seam, float2 down, float grain, float weave, out float wet) {
 			float a, b, c; float h = grain * (0.012 * cell(p * 5.5) + 0.05 * noise(p * 0.55) + 0.02 * noise(p * 1.7)); h += weave * 0.006 * (abs(frac(p.x * 9) - 0.5) + abs(frac(p.y * 9) - 0.5));
 			h += Stitched * (0.035 * exp(-pow((seam.x - 0.5) / 0.06, 2)) * (step(abs(frac(seam.y / 0.42) - 0.5), 0.36) * 2 - 1) + 0.05 * exp(-pow((seam.x - 0.25) / 0.2, 2)));
@@ -16,9 +18,13 @@ SURFACE = """
 			wet = saturate(a + b + c); return h + 0.55 * w + 0.03 * c; } };
 	float w0, w1, w2; float2 p = Uv * Size; float2 v = Down; float2 dx = Dx * Size, dy = Dy * Size; float near = saturate(1.6 - 6 * max(length(dx), length(dy)));
 	float h = S::high(p, SEAM(p), v, Grain, Weave, w0), hx = S::high(p + dx, SEAM(p + dx), v + VDx, Grain, Weave, w1) - h, hy = S::high(p + dy, SEAM(p + dy), v + VDy, Grain, Weave, w2) - h; Wet = w0 * near;
-	float3 r1 = cross(Py, N), r2 = cross(N, Px); float d = dot(Px, r1); float3 g = sign(d) * (hx * r1 + hy * r2) * near; float3 n = abs(d) > 1e-9 ? normalize(abs(d) * N - g) : N; return normalize(n + Broad - N);
+	float3 r1 = cross(Py, N), r2 = cross(N, Px); float d = dot(Px, r1); float3 g = sign(d) * (hx * r1 + hy * r2) * near; float3 n = abs(d) > 1e-9 ? normalize(abs(d) * N - g) : N; n = normalize(n + Broad - N);
+	#if CREASED		// soft creases of worn leather, a few cm across. The upper half has its own baked in; without these the lower half looks like another material from three metres away
+		float still = saturate(1.7 - 0.9 * max(length(dx), length(dy))); float c0 = S::crease(p), cx = S::crease(p + dx) - c0, cy = S::crease(p + dy) - c0; float3 e = sign(d) * (cx * r1 + cy * r2) * still * Creased; n = abs(d) > 1e-9 ? normalize(n - e / abs(d)) : n;
+	#endif
+	return n;
 """
-def worn(name, colour, dry, grain, weave, seam=None, sewn=None, **props):
+def worn(name, colour, dry, grain, weave, seam=None, sewn=None, crease=0.0, **props):
     """seam: how far a point is from the nearest edge and how far along it, in cm. sewn: the pictures with every panel seam and stitch, drawn in Blender."""
     m = Mat(name, tangent_space_normal=False, used_with_skeletal_mesh=True, **props); uv = m.uv(0); pos, nor, rest = m.node('WorldPosition'), m.node('VertexNormalWS'), m.node('VertexInterpolator'); m.link(m.node('PreSkinnedPosition'), rest, ''); size = m.vector('Size', (100, 100, 0, 0)); d = []
     down = m.code(F2, 'return %s;' % ('float2(P.x + P.y * 0.6, -P.z)' if sewn else 'Uv * Size.xy'), P=rest, Uv=uv, Size=size)
@@ -28,8 +34,9 @@ def worn(name, colour, dry, grain, weave, seam=None, sewn=None, **props):
     if sewn:
         t = m.node('TextureSampleParameter2D', parameter_name='Sewn', texture=unreal.load_asset(PATH + '/' + sewn[0]), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL); m.link(uv, t, 'UVs'); broad = m.node('Transform', transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_TANGENT, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD); m.link(t, broad, '')
         marks = m.node('TextureSampleParameter2D', parameter_name='Marks', texture=unreal.load_asset(PATH + '/' + sewn[1]), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_MASKS); m.link(uv, marks, 'UVs')
+    elif crease: marks = m.code(F3, 'float2 p = Uv * Size.xy; float2 i = floor(p / 9), f = frac(p / 9); f = f * f * (3 - 2 * f); float4 h = frac(sin(float4(dot(i, float2(127.1, 311.7)), dot(i + float2(1, 0), float2(127.1, 311.7)), dot(i + float2(0, 1), float2(127.1, 311.7)), dot(i + 1, float2(127.1, 311.7)))) * 43758.5453); float n = lerp(lerp(h.x, h.y, f.x), lerp(h.z, h.w, f.x), f.y); return float3(0, 0.05 + 0.30 * n * n, 0.72 + 0.28 * n);', Uv=uv, Size=size)
     else: marks = m.node('Constant3Vector', constant=unreal.LinearColor(0, .15, 1, 1))
-    body = SURFACE.replace('* Size', '* Size.xy').replace('Stitched', '1' if seam else '0').replace('SEAM(', 'S::seam(').replace('static float hash(', 'static float2 seam(float2 p) { return %s; }\n\t\tstatic float hash(' % (seam or 'float2(9, 0)'), 1)
+    body = SURFACE.replace('* Size', '* Size.xy').replace('Stitched', '1' if seam else '0').replace('CREASED', '1' if crease else '0').replace('Creased', '%.3f' % crease).replace('SEAM(', 'S::seam(').replace('static float hash(float2 p) {', 'static float2 seam(float2 p) { return %s; }\n\t\tstatic float hash(float2 p) {' % (seam or 'float2(9, 0)'), 1)
     c = m.code(F3, body, [('Wet', F1)], Uv=uv, Size=size, Dx=d[0], Dy=d[1], Px=d[2], Py=d[3], VDx=d[4], VDy=d[5], Down=down, N=nor, Broad=broad, Grain=m.node('Constant', r=grain), Weave=m.node('Constant', r=weave)); m.out(c, 'NORMAL', 'return')
     b = m.code(F3, 'return (C.rgb * (1 + 1.6 * M.y) + 0.010 * M.x) * lerp(0.55, 1, M.z) * lerp(1, 0.8, W);', C=m.vector('Colour', colour), W=(c, 'Wet'), M=marks); m.out(b, 'BASE_COLOR'); m.out(m.code(F1, 'return lerp(%s + 0.12 * M.x + 0.10 * M.y, 0.05, W);' % dry, W=(c, 'Wet'), M=marks), 'ROUGHNESS'); m.out(m.node('Constant', r=.5), 'SPECULAR'); m.done()
 def picture(file, name, kind):
@@ -39,8 +46,8 @@ def picture(file, name, kind):
     if kind == 'mask': a.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_MASKS)
     EAL.save_loaded_asset(a, False); return PATH + '/' + name
 for file, name, kind in (('Face_Painted', 'T_Hero_Face', 'colour'), ('Face_N', 'T_Hero_Face_N', 'normal'), ('Body_BC', 'T_Hero_Body', 'tone'), ('Body_N', 'T_Hero_Body_N', 'normal'), ('Coat_N', 'T_Hero_Coat_N', 'normal'), ('Coat_M', 'T_Hero_Coat_M', 'mask')): picture(file, name, kind)
-worn('M_HeroCoat', (.0085, .0083, .0085, 1), .34, 1.0, 0.0, sewn=('T_Hero_Coat_N', 'T_Hero_Coat_M'), two_sided=True); worn('M_HeroTrim', (.0085, .0083, .0085, 1), .33, 1.0, 0.0, seam='float2(p.y, p.x)', two_sided=True)
-worn('M_HeroLoose', (.0085, .0083, .0085, 1), .34, 1.0, 0.0, seam='min(p.x, 150 - p.x) < 76 - p.y ? float2(min(p.x, 150 - p.x), p.y) : float2(76 - p.y, p.x)', two_sided=True)
+worn('M_HeroCoat', (.0085, .0083, .0085, 1), .34, 1.0, 0.0, sewn=('T_Hero_Coat_N', 'T_Hero_Coat_M'), two_sided=True); worn('M_HeroTrim', (.0085, .0083, .0085, 1), .33, 1.0, 0.0, seam='float2(p.y, p.x)', crease=.4, two_sided=True)
+worn('M_HeroLoose', (.0085, .0083, .0085, 1), .34, 1.0, 0.0, seam='panel(p)', crease=.42, two_sided=True)
 worn('M_HeroMask', (.012, .012, .013, 1), .28, .45, 0.0); worn('M_HeroShoe', (.011, .010, .009, 1), .30, .8, 0.0); worn('M_HeroCloth', (.014, .014, .017, 1), .62, .25, 1.0)
 if not EAL.does_asset_exist(DIR + '/M_HeroMetal'): m = Mat('M_HeroMetal', used_with_skeletal_mesh=True); m.out(m.vector('Tone', (.55, .55, .56, 1)), 'BASE_COLOR'); m.out(m.node('Constant', r=1.0), 'METALLIC'); m.out(m.node('Constant', r=.25), 'ROUGHNESS'); m.done()
 def inst(parent, name, colours=(), pictures=(), numbers=()):
@@ -91,6 +98,6 @@ made = GN.create_new_skeletal_mesh_asset_from_mesh(d, skeleton, name, c); sk = u
 # --- the loose half of the coat -------------------------------------------------------------------------------------
 g = json.load(open(SAVED + 'coat.json')); full = PATH + '/DA_HeroCoat'
 if not EAL.does_asset_exist(full): fac = unreal.DataAssetFactory(); fac.set_editor_property('data_asset_class', unreal.ChaseCoatShape); TOOLS.create_asset('DA_HeroCoat', PATH, unreal.ChaseCoatShape, fac)
-a = unreal.load_asset(full); a.set_editor_property('columns', g['columns']); a.set_editor_property('rest', [V(*x) for x in g['rest']]); a.set_editor_property('sewn_rows', 2); a.set_editor_property('material', loose); EAL.save_loaded_asset(a, False)
+a = unreal.load_asset(full); a.set_editor_property('columns', g['columns']); a.set_editor_property('rest', [V(*x) for x in g['rest']]); a.set_editor_property('sewn_rows', 2); a.set_editor_property('zipped_rows', 5); a.set_editor_property('weight', 2.0); a.set_editor_property('air', .10); a.set_editor_property('material', loose); EAL.save_loaded_asset(a, False)
 bp = unreal.load_asset('/Game/Krrish/Hero/BP_Hero'); cdo = unreal.get_default_object(bp.generated_class()); cdo.get_editor_property('mesh').set_skeletal_mesh_asset(sk); cdo.set_editor_property('coat_shape', a); cdo.set_editor_property('hair_groom', groom); cdo.set_editor_property('hair_material', hair); cdo.set_editor_property('hair_offset', V(0, 0, 0)); unreal.BlueprintEditorLibrary.compile_blueprint(bp); EAL.save_loaded_asset(bp, False)
 json.dumps(dict(points=n, triangles=d.get_triangle_count(), bones=len(index), root=[index['root'], index['pelvis']], box=str(sk.get_bounds().box_extent), slots=[str(x.material_slot_name) for x in sk.materials]))

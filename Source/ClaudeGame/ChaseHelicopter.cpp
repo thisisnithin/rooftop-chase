@@ -22,7 +22,7 @@ namespace
 	constexpr float TurnEase = 2.5f;					// 1/s
 	constexpr float MainRotorSpin = 1300.f;				// degrees per second
 	constexpr float TailRotorSpin = 1900.f;
-	constexpr float BeamLead = 450.f;					// how far ahead of him it points, cm
+	constexpr float BeamLead = 140.f;					// how far ahead of him it points, cm
 	constexpr float BeamEase = 3.5f;					// how quickly the searchlight finds him, 1/s
 }
 
@@ -67,12 +67,12 @@ AChaseHelicopter::AChaseHelicopter()
 	Beam->SetRelativeLocation(FVector(120.f, 0.f, -150.f));
 	Beam->SetUsingAbsoluteRotation(true);
 	Beam->SetIntensityUnits(ELightUnits::Candelas);
-	Beam->SetIntensity(9000.f);
+	Beam->SetIntensity(60000.f);
 	Beam->SetLightColor(FLinearColor(0.82f, 0.92f, 1.f));
-	Beam->SetInnerConeAngle(3.f);
-	Beam->SetOuterConeAngle(7.f);
+	Beam->SetInnerConeAngle(2.5f);
+	Beam->SetOuterConeAngle(5.5f);
 	Beam->SetAttenuationRadius(26000.f);
-	Beam->SetVolumetricScatteringIntensity(0.5f);
+	Beam->SetVolumetricScatteringIntensity(0.12f);
 	auto AddLamp = [this](const TCHAR* Name, const FVector& Place, const FLinearColor& Colour, float Candelas)
 	{
 		UPointLightComponent* Lamp = CreateDefaultSubobject<UPointLightComponent>(Name);

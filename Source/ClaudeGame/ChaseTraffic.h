@@ -9,6 +9,7 @@ class UInstancedStaticMeshComponent;
 class UPointLightComponent;
 class USpotLightComponent;
 class UStaticMesh;
+class UTextureLightProfile;
 
 /** One lane between two junctions, or one way across a junction. */
 USTRUCT()
@@ -157,9 +158,9 @@ private:
 	TArray<FChaseLight> Lights;
 	UPROPERTY()
 	TArray<FChaseCar> Cars;
-	/** Brightness of one headlight, candela. */
+	/** One dipped headlight where its beam is brightest, candela. Real ones reach about 18000; every light of this night is set a few times below its real strength. */
 	UPROPERTY(EditAnywhere, Category = "Traffic")
-	float HeadBrightness = 1500.f;
+	float HeadBrightness = 3400.f;
 	/** Brightness of the pair of tail lights, candela. */
 	UPROPERTY(EditAnywhere, Category = "Traffic")
 	float TailBrightness = 45.f;
@@ -170,6 +171,9 @@ private:
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Windows;		// their glass, in the same order
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USpotLightComponent>> HeadLights;		// two for each lit car
+	/** How a dipped headlight spreads its light: the sharp cut-off, the rise towards the kerb. All headlights share it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextureLightProfile> Beam;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UPointLightComponent>> TailLights;
 	UPROPERTY(Transient)

@@ -35,6 +35,8 @@ public:
 	/** The stomp: clears the water from the roof around Location and sends it out as a wave. Power 1 is a full charge. */
 	void Blast(const FVector& Location, float Power);
 	UMaterialInterface* GetSprayMaterial() const { return SprayMaterial; }
+	/** Lightning now, seen or felt from this side, in degrees round the compass. */
+	void Strike(float Yaw) { NextFlash = 0.f; AskedYaw = Yaw; }
 	/** The gust blowing now: 0 is the steady wind, 1 is the strongest. Rain, leaves and umbrellas all read this. */
 	float GetGust() const { return Gust; }
 	/** The wind blowing now, cm/s. */
@@ -129,6 +131,7 @@ private:
 	bool bHasEye = false;
 	int32 NextStep = 0;
 	float FlashAge = 100.f;
+	TOptional<float> AskedYaw;
 	float FlashPower = 0.f;
 	float NextFlash = 6.f;
 	float Gust = 0.f;

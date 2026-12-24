@@ -197,6 +197,8 @@ private:
 	float HeroDistance = 0.f;		// his place along the route, cm
 	float TooFarTime = 0.f;
 	float HoverLeft = 0.f;
+	float CaughtAge = 0.f;			// s since he caught hold
+	bool bOpenAir = false;			// caught past the last roof, where nothing stands in the way
 	float FailAge = 0.f;
 	float LightAge = 1000.f;		// seconds since he was put back
 	float RunTime = 0.f;

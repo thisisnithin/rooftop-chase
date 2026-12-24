@@ -203,7 +203,7 @@ c = m.code(F3, NOISE + SEEN + """
 	if (blind > 0.66 && high < 0.1 + (blind - 0.66) * 2.5) room = lamp * (0.40 + 0.12 * step(0.5, frac(high * 22)));
 	float tall = UpY > 0 ? hit.y : 1 - hit.y; if (!ceiling) room *= lerp(0.35, 1.0, smoothstep(0.0, 0.9, tall)) * (0.75 + 0.35 * N.noise(float2(hit.x * 3 + cell.x * 5, hit.z * 3 + tall * 2)));
 	room = lerp(room, lamp * 0.45, saturate(away / 60000));
-	float bright = 0.55 + 0.6 * N.hash(at + seed + 21);
+	float dim = N.hash(at + seed + 21), bright = 0.16 + 0.95 * dim * dim;
 	Emit = lit * room * bright * Power + (1 - lit) * lamp * 0.006;
 	Rough = 0.045 + 0.05 * N.noise(W.xy / 40 + W.z / 25);
 	return float3(0.012, 0.016, 0.020);
@@ -264,10 +264,21 @@ m = Mat('M_Quay'); c = m.code(F3, NOISE + SEEN + """
 BEADS = """float2 beads = 0; float close = saturate(1 - away / 800); if (close > 0) for (int k = 0; k < 2; ++k)			// rain standing on the paint in drops
 	{ float2 q = Uv * (k ? 190 : 85) + k * 7.3, id = floor(q); float2 h = N.hash2(id), d = frac(q) - 0.5 - (h - 0.5) * 0.5; float r = 0.10 + 0.20 * h.x, l = length(d); beads += d / r * smoothstep(r, r * 0.55, l) * step(0.35, h.y) * (k ? 0.45 : 0.75) * close; }
 """
+# A dipped headlight seen from outside. Cut-off and candela are GetDipped in ChaseTraffic.cpp. The glow follows the root of the candela, because a screen cannot show the full range.
+DIPPED = """0; float up = degrees(asin(clamp(Facing.z, -1, 1))), kerb = -degrees(atan2(Facing.y, Facing.x)), aside = (kerb - 1) / 5, far_ = kerb / 22, stray = kerb / 25, drop = -0.57 + 0.268 * clamp(kerb, 0, 5.86) - up;
+	float cd = 16000 * (exp(-aside * aside) + 0.16 * exp(-far_ * far_)) * smoothstep(-0.1, 0.3, drop) / (1 + pow(max(drop, 0) / 3, 1.5)) + 330 * exp(-max(-drop, 0) / 4) * exp(-stray * stray) + 40;
+	Glow = float3(1.0, 0.94, 0.86) * 60 * sqrt(cd / 18400) * smoothstep(-0.1, 0.3, Facing.x);
+#if defined(LUMEN_CARD_CAPTURE)
+	Glow = float3(1.0, 0.94, 0.86) * 26;		// what the wet road mirrors is the bright, lower part of the beam
+#endif
+	"""
+def towards(m):
+    """The way to the camera, seen from the car: X ahead of it, Y to its right."""
+    t = m.node('Transform', transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_INSTANCE); m.link(m.node('CameraVectorWS'), t); return t
 def auto(name, colour, rough=0.08, metal=0.0, glow='0', wet=0.6, **use):
     """One material of a vehicle. Every copy knows its paint, how hard it brakes, which way it turns and how far it has rolled."""
-    turning = use.pop('turning', False); m = Mat(name, used_with_instanced_static_meshes=True, **({'tangent_space_normal': False} if turning else {}), **use); own = [m.node('PerInstanceCustomData', data_index=i, const_default_value=0.0) for i in range(4)]
-    c = m.code(F3, NOISE + SEEN + BEADS + 'Glow = %s; Normal = normalize(float3(beads * %s, 1)); %s' % (glow, wet, colour if 'return' in colour else 'return float3(%s);' % colour), [('Glow', F3), ('Normal', F3)], Uv=m.uv(0), Own=own[0], Braking=own[1], Signal=own[2], Now=m.shared('Now'))
+    turning, facing = use.pop('turning', False), use.pop('facing', False); m = Mat(name, used_with_instanced_static_meshes=True, **({'tangent_space_normal': False} if turning else {}), **use); own = [m.node('PerInstanceCustomData', data_index=i, const_default_value=0.0) for i in range(4)]
+    c = m.code(F3, NOISE + SEEN + BEADS + 'Glow = %s; Normal = normalize(float3(beads * %s, 1)); %s' % (glow, wet, colour if 'return' in colour else 'return float3(%s);' % colour), [('Glow', F3), ('Normal', F3)], Uv=m.uv(0), Own=own[0], Braking=own[1], Signal=own[2], Now=m.shared('Now'), **({'Facing': towards(m)} if facing else {}))
     m.out(c, 'BASE_COLOR', 'return'); m.out(m.node('Constant', r=rough), 'ROUGHNESS'); m.out(m.node('Constant', r=metal), 'METALLIC')
     if glow != '0': m.out(c, 'EMISSIVE_COLOR', 'Glow')
     if use.get('shading_model') == unreal.MaterialShadingModel.MSM_CLEAR_COAT: m.out(m.node('Constant', r=1), 'CUSTOM_DATA0'); m.out(m.node('Constant', r=0.03), 'CUSTOM_DATA1')
@@ -284,8 +295,8 @@ auto('M_CarPaint', """int k = (int)(Own + 0.5); return k == 0 ? float3(0.62, 0.6
 for n, c, r, k in (('Gloss', '0.008, 0.008, 0.009', .05, 0), ('Dark', '0.016, 0.016, 0.017', .42, 0), ('Seal', '0.005, 0.005, 0.005', .55, 0), ('Chrome', '0.72, 0.73, 0.74', .07, 1), ('Bucket', '0.05, 0.05, 0.055', .16, .8), ('Plate', '0.010, 0.010, 0.011', .30, 0), ('Ink', '0.75, 0.75, 0.73', .35, 0), ('Disc', '0.34, 0.34, 0.35', .30, 1),
                    ('Cabin', '0.040, 0.041, 0.044', .75, 0), ('Seat', '0.055, 0.052, 0.050', .60, 0), ('Skin', '0.33, 0.20, 0.13', .50, 0), ('Pole', '0.75, 0.40, 0.015', .25, .2), ('Floor', '0.10, 0.105, 0.115', .45, 0)): auto('M_Car' + n, c, r, k, wet=0.0 if n in ('Cabin', 'Seat', 'Skin', 'Pole', 'Floor', 'Bucket', 'Disc') else 0.6)
 auto('M_CarTyre', '0.014, 0.014, 0.015', .38, turning=True); auto('M_CarRim', '0.50, 0.51, 0.53', .18, 1, turning=True)
-for n, c, g in (('Head', '0.5, 0.5, 0.5', 'float3(1.0, 0.94, 0.86) * 26'), ('Day', '0.5, 0.5, 0.5', 'float3(0.92, 0.96, 1.0) * 16'), ('Tail', '0.10, 0.002, 0.001', 'float3(1.0, 0.03, 0.01) * lerp(8, 55, Braking)'), ('Red', '0.16, 0.003, 0.002', 'float3(1.0, 0.02, 0.005) * lerp(0.15, 1.2, Braking)'), ('Dash', '0.01, 0.01, 0.01', 'float3(0.25, 0.60, 1.0) * 0.5'),
-                ('Sign', '0.2, 0.3, 0.2', 'float3(0.35, 1.0, 0.45) * 5'), ('Led', '0.02, 0.01, 0.0', 'float3(1.0, 0.42, 0.03) * 9'), ('Tube', '0.6, 0.6, 0.6', 'float3(1.0, 0.94, 0.84) * 14')): auto('M_Car' + n, c, 0.12, glow=g, wet=0.0)
+for n, c, g in (('Head', '0.5, 0.5, 0.5', DIPPED), ('Day', '0.5, 0.5, 0.5', 'float3(0.92, 0.96, 1.0) * 1.6'), ('Tail', '0.10, 0.002, 0.001', 'float3(1.0, 0.03, 0.01) * lerp(8, 55, Braking)'), ('Red', '0.16, 0.003, 0.002', 'float3(1.0, 0.02, 0.005) * lerp(0.15, 1.2, Braking)'), ('Dash', '0.01, 0.01, 0.01', 'float3(0.25, 0.60, 1.0) * 0.5'),
+                ('Sign', '0.2, 0.3, 0.2', 'float3(0.35, 1.0, 0.45) * 5'), ('Led', '0.02, 0.01, 0.0', 'float3(1.0, 0.42, 0.03) * 9'), ('Tube', '0.6, 0.6, 0.6', 'float3(1.0, 0.94, 0.84) * 14')): auto('M_Car' + n, c, 0.12, glow=g, wet=0.0, facing=n == 'Head')
 for side, n in ((1, 'Left'), (2, 'Right')): auto('M_CarSignal' + n, '0.35, 0.10, 0.004', 0.12, glow='float3(1.0, 0.36, 0.02) * (abs(Signal - %d) < 0.5 ? 55 * step(0.5, frac(Now * 1.4 + Own * 0.31)) : 0.05)' % side, wet=0.0)
 for n, c in (('Glass', (0.40, 0.45, 0.43)), ('Lens', (0.92, 0.93, 0.93))):
     m = Mat('M_Car' + n, used_with_instanced_static_meshes=True, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, shading_model=unreal.MaterialShadingModel.MSM_THIN_TRANSLUCENT, translucency_lighting_mode=unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
@@ -311,15 +322,16 @@ shape = m.node('TextureObject', texture=unreal.load_asset('/Engine/EngineSky/Vol
 scene = m.node('SceneTexture', scene_texture_id=unreal.SceneTextureId.PPI_POST_PROCESS_INPUT0); depth = m.node('SceneTexture', scene_texture_id=unreal.SceneTextureId.PPI_SCENE_DEPTH)
 c = m.code(F3, "#define CLOUD(at) saturate((Texture3DSampleLevel(Shape, ShapeSampler, at, 0).r - 0.80) * 5.9)		// the picture only holds 0.73 to 0.96\n" + """
 	float3 dir = -normalize(View), cam = Cam / 100; float reach = Depth.r / 100 / max(dot(dir, ResolvedView.ViewForward), 0.05);		// metres
-	float low = Base - 45, top = Base + Deep; if (dir.z < 0.004 && cam.z < low) return Scene.rgb;
-	float a = max(0, (low - cam.z) / max(dir.z, 0.004)), b = min(min(reach, (top - cam.z) / max(dir.z, 0.004)), 2600); if (a >= b) return Scene.rgb;
-	const int N = 22; float2 px = Parameters.SvPosition.xy + 5.588238 * (ResolvedView.StateFrameIndexMod8); float jitter = frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715))));
+	float3 seen = Scene.rgb; if (reach < 30000) seen = lerp(seen, float3(0.029, 0.031, 0.038) + float3(0.10, 0.12, 0.17) * Flash, (1 - exp(-pow(max(reach - 400, 0) / 1300, 1.3))) * smoothstep(0.03, -0.002, dir.z));		// land and sea far off drown in the rain, so the horizon has no edge
+	float low = Base - 45, top = Base + Deep; if (dir.z < 0.004 && cam.z < low) return seen;
+	float a = max(0, (low - cam.z) / max(dir.z, 0.004)), b = min(min(reach, (top - cam.z) / max(dir.z, 0.004)), 2600); if (a >= b) return seen;
+	const int N = 22; uint3 grid = uint3(uint2(Parameters.SvPosition.xy), ResolvedView.StateFrameIndex) & uint3(View.BlueNoiseModuloMasks); float jitter = View.BlueNoiseScalarTexture.Load(int3(grid.x, grid.z * View.BlueNoiseDimensions.y + grid.y, 0)).x;		// blue noise: the usual gradient noise shows as crossed stripes
 	float through = 1; float3 sum = 0; float2 drift = float2(5.2, -3.4) * Now; float span = b - a;
 	for (int k = 0; k < N; ++k)
 	{
 		float s0 = k / float(N), s = (k + jitter) / N; s = s * s; float len = span * (2 * (k + 0.5) / N) / N; float3 q = cam + dir * (a + span * s); q.xy -= drift;		// closer steps near the viewer
-		float wide = CLOUD(float3(q.xy / 1100, 0.37)), middle = lerp(CLOUD(q / float3(340, 340, 270) + float3(0, 0, Now * 0.0016)), 0.45, smoothstep(110, 420, len));		// billows smaller than a step would only turn into streaks
-		float away = smoothstep(700, 2500, a + span * s);				// far off it thins into the sky behind, so it has no edge
+		float wide = CLOUD(float3(q.xy / 1100, 0.37)), middle = lerp(CLOUD(q / float3(340, 340, 270) + float3(0, 0, Now * 0.0016)), 0.45, smoothstep(60, 240, len));		// billows smaller than a step would only turn into streaks
+		float away = smoothstep(420, 1900, a + span * s);				// far off it thins into the sky behind, so it has no edge
 		float high = q.z - (Base + 110 * (0.5 - wide) - 40 * middle);				// a hanging, uneven underside
 		float body = smoothstep(-8, 60, high); if (body <= 0) continue;
 		float fine = lerp(CLOUD(q / 95 + float3(Now * 0.002, 0, 0)), 0.45, smoothstep(30, 110, len)), lump = saturate((middle * 0.62 + fine * 0.38 - 0.30) * 2.4);
@@ -328,9 +340,10 @@ c = m.code(F3, "#define CLOUD(at) saturate((Texture3DSampleLevel(Shape, ShapeSam
 		float2 tint = float2(CLOUD(float3((q.xy + drift) / 1500, 0.15)), CLOUD(float3((q.xy + drift) / 1300, 0.62)));		// stays over the streets it comes from
 		float3 city = lerp(float3(0.190, 0.138, 0.098), float3(0.070, 0.092, 0.118), smoothstep(0.15, 0.85, tint.x)) + float3(0.034, 0.006, 0.026) * smoothstep(0.55, 0.95, tint.y);		// street light on its underside, from warm to teal
 		float3 glow = (city * (0.10 + 0.90 * lit) * (0.25 + 1.5 * (1 - lump)) + float3(0.55, 0.68, 1.0) * Flash * (0.12 + 0.9 * bolt)) * Bright;
+		glow = lerp(glow, float3(0.030, 0.033, 0.040) + float3(0.10, 0.12, 0.17) * Flash, smoothstep(180, 1000, a + span * s));		// far cloud drowns in the rain in front of it
 		float gone = 1 - exp(-d * len); sum += through * gone * glow; through *= 1 - gone; if (through < 0.01) break;
 	}
-	return Scene.rgb * through + sum;
+	return seen * through + sum;
 """, View=m.node('CameraVectorWS'), Cam=m.node('CameraPositionWS'), Scene=(scene, 'Color'), Depth=(depth, 'Color'), Now=m.shared('Now'), Flash=m.shared('Flash'), Shape=shape, Base=m.number('Base', 122), Deep=m.number('Deep', 240), Thick=m.number('Thick', 0.060), Bright=m.number('Bright', 0.75))
 m.out(c, 'EMISSIVE_COLOR'); done['cloud'] = m.done()
 

@@ -5,7 +5,7 @@
 
 namespace
 {
-	constexpr int32 LookSize = 4;
+	constexpr int32 PieceLookSize = 4;
 }
 
 AChaseBuilding::AChaseBuilding()
@@ -16,7 +16,7 @@ AChaseBuilding::AChaseBuilding()
 
 void AChaseBuilding::AddPieces(UStaticMesh* Piece, const TArray<FTransform>& Places, const TArray<float>& Look, bool bCastShadow, bool bInRayTracing)
 {
-	if (!Piece || Places.IsEmpty() || Look.Num() != Places.Num() * LookSize)
+	if (!Piece || Places.IsEmpty() || Look.Num() != Places.Num() * PieceLookSize)
 	{
 		UE_LOG(LogChase, Error, TEXT("%s: piece %s got %d places and %d look numbers, so it is left out."), *GetName(), *GetNameSafe(Piece), Places.Num(), Look.Num());
 		return;
@@ -29,13 +29,13 @@ void AChaseBuilding::AddPieces(UStaticMesh* Piece, const TArray<FTransform>& Pla
 	Copies->SetCastShadow(bCastShadow);
 	Copies->bVisibleInRayTracing = bInRayTracing;
 	Copies->bAffectDistanceFieldLighting = false;
-	Copies->SetNumCustomDataFloats(LookSize);
+	Copies->SetNumCustomDataFloats(PieceLookSize);
 	AddInstanceComponent(Copies);
 	Copies->RegisterComponent();
 	Copies->AddInstances(Places, false, true);
 	for (int32 Index = 0; Index < Places.Num(); ++Index)
 	{
-		Copies->SetCustomData(Index, MakeArrayView(&Look[Index * LookSize], LookSize), false);
+		Copies->SetCustomData(Index, MakeArrayView(&Look[Index * PieceLookSize], PieceLookSize), false);
 	}
 	Copies->MarkRenderStateDirty();
 }

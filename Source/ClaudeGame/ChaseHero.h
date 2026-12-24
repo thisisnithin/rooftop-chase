@@ -87,6 +87,8 @@ public:
 	FVector GetReachPoint() const;
 	/** Moves a point and its speed one step along his flight. */
 	void StepFlight(FVector& Place, FVector& Speed, float Step) const;
+	/** For the opening: lifts his bowed head by this many degrees. */
+	void LiftHead(float Degrees) { HeadLift = Degrees; }
 	const USceneComponent* GetGrabBar() const { return bHanging ? nullptr : GrabBar.Get(); }
 	UFUNCTION(BlueprintPure, Category = "Chase")
 	bool IsHanging() const { return bHanging; }
@@ -138,6 +140,9 @@ protected:
 	/** The loose half of his coat. Made by Tools/make_hero.py. */
 	UPROPERTY(EditAnywhere, Category = "Hero")
 	TObjectPtr<UChaseCoatShape> CoatShape;
+	/** Share of the storm that reaches his coat. The edge of the roof and the plant on it break the wind down where the skirt hangs, and a full gust would else blow as hard as his own sprint. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Chase|Coat", meta = (ClampMin = "0", ClampMax = "1"))
+	float CoatWindShare = 0.42f;
 	/** Real hair strands, and how far they move from the standard head to sit on his. Set by Tools/make_hero.py. */
 	UPROPERTY(EditAnywhere, Category = "Hero")
 	TObjectPtr<UGroomAsset> HairGroom;
@@ -291,6 +296,7 @@ private:
 	bool bReaching = false;						// the button is pressed and the bar is on its way
 	float SwingPhase = 0.f;
 	FQuat BodyTilt = FQuat::Identity;
+	float HeadLift = 0.f;		// degrees his bowed head is raised, in the opening
 	float HeadLevel = 1.f;		// 1 keeps his eyes ahead whatever the body does
 	EHeroPose Pose = EHeroPose::Default;
 	float Trauma = 0.f;
