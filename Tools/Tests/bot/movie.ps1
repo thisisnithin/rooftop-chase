@@ -1,0 +1,6 @@
+param($Name='movie1',$W=1920,$H=1080,$Pct=100,$Stop='')
+$u='C:\Users\nithi\Epic Games\UE_5.9'; $p='C:\Users\nithi\Documents\Unreal Projects\ClaudeGame'; $f='C:\Users\nithi\AppData\Local\Temp\claude\s\694855720433\scratchpad\bot'; $q=[char]34; $t0=Get-Date
+$out="$f\$Name"; New-Item -ItemType Directory -Force $out | Out-Null; $env:BOT_OUT=$out.Replace('\','/'); $env:BOT_STYLE='good'; $env:BOT_SHOTS=0; $env:BOT_STOP=$Stop
+$a="$q$p\ClaudeGame.uproject$q /Game/Krrish/Maps/L_Chase -game -windowed -ForceRes -ResX=$W -ResY=$H -UseFixedTimeStep -fps=60 -NonRealtimeAudio -unattended -abslog=$q$out\game.log$q -ExecCmds=$q"+"r.VSync 0,t.MaxFPS 0,t.IdleWhenNotForeground 0,r.ScreenPercentage $Pct,py $($f.Replace('\','/'))/movie.py$q"
+$pr=Start-Process "$u\Engine\Binaries\Win64\UnrealEditor.exe" -ArgumentList $a -PassThru; $pr.WaitForExit()
+"$Name took $([int]((Get-Date)-$t0).TotalSeconds) s $(Get-Content "$out\done" -Raw -ErrorAction SilentlyContinue)"; $s=@(Get-ChildItem "$p\Saved\Screenshots\WindowsEditor\ScreenShot*.png" | Where-Object LastWriteTime -gt $t0); "$($s.Count) frames"; Get-ChildItem "$p\Saved\BouncedWavFiles" -Recurse -Filter *.wav -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length)" }; $l=Get-Content "$out\log.json" -Raw; $l.Substring([math]::Max(0,$l.Length-400))

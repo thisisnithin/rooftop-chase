@@ -1,0 +1,12 @@
+﻿param($Name='play1',$Pct=75)
+$u='C:\Users\nithi\Epic Games\UE_5.9'; $p='C:\Users\nithi\Documents\Unreal Projects\ClaudeGame'; $f='C:\Users\nithi\AppData\Local\Temp\claude\s\694855720433\scratchpad\bot'; $q=[char]34; $t0=Get-Date
+$out="$f\$Name"; New-Item -ItemType Directory -Force $out | Out-Null; $env:BOT_OUT=$out.Replace('\','/'); $env:BOT_STYLE='good'; $env:BOT_SHOTS='0'; $env:BOT_STOP=''
+$a="$q$p\ClaudeGame.uproject$q /Game/Krrish/Maps/L_Chase -game -windowed -ForceRes -ResX=1920 -ResY=1080 -WinX=200 -WinY=200 -unattended -ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0 -abslog=$q$out\game.log$q -ExecCmds=$q"+"r.VSync 0,t.MaxFPS 60,t.IdleWhenNotForeground 0,chase.Opening 0,r.ScreenPercentage $Pct,py $($f.Replace('\','/'))/play.py$q"
+$pr=Start-Process "$u\Engine\Binaries\Win64\UnrealEditor.exe" -ArgumentList $a -PassThru
+while(-not $pr.HasExited){ Start-Sleep -Milliseconds 500; $pr.Refresh(); if($pr.MainWindowTitle -like 'Rooftop Chase*'){ break } }; Start-Sleep 5; $pr.Refresh()
+$i=New-Object Diagnostics.ProcessStartInfo 'ffmpeg',"-v warning -y -filter_complex gfxcapture=hwnd=$($pr.MainWindowHandle.ToInt64()):max_framerate=60:capture_cursor=0 -c:v h264_nvenc -preset p5 -rc vbr -cq 15 -b:v 0 -g 60 $q$out\raw.mkv$q"; $i.UseShellExecute=$false; $i.RedirectStandardInput=$true; $i.RedirectStandardError=$true; $ff=[Diagnostics.Process]::Start($i); $er=$ff.StandardError.ReadToEndAsync()
+while(-not $pr.HasExited -and -not (Test-Path "$out\done") -and -not $ff.HasExited -and ((Get-Date)-$t0).TotalSeconds -lt 260){ Start-Sleep -Milliseconds 300 }
+"recorder ended early: $($ff.HasExited)"; if(-not $ff.HasExited){ $ff.StandardInput.Write('q'); if(-not $ff.WaitForExit(15000)){ $ff.Kill() } }; if(-not $pr.WaitForExit(15000)){ Stop-Process -Id $pr.Id -Force }
+"$Name took $([int]((Get-Date)-$t0).TotalSeconds) s $(Get-Content "$out\done" -Raw -ErrorAction SilentlyContinue)"; $e=$er.Result; $e.Substring(0,[math]::Min(700,$e.Length))
+$j=Get-Content "$out\log.json" -Raw | ConvertFrom-Json; $j.caught | ConvertTo-Json -Compress; $m=@($j.ms | Sort-Object); "frames $($m.Count) average $([math]::Round(($m | Measure-Object -Average).Average,1)) ms, 95% $($m[[int]($m.Count*.95)]), worst $($m[-1]), bad: $($j.bad)"
+Get-Item "$p\Saved\BouncedWavFiles\film\play.wav" | % { "$($_.Name) $($_.Length)" }; ffprobe -v error -show_entries stream=width,height,avg_frame_rate -show_entries format=duration,size -of csv "$out\raw.mkv"

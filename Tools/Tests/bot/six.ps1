@@ -1,0 +1,2 @@
+param($Name,$From=0,$Crop='')
+Set-Location "C:\Users\nithi\AppData\Local\Temp\claude\s\694855720433\scratchpad\bot\$Name"; $f=@(Get-ChildItem ScreenShot*.png | Sort-Object LastWriteTime); "$($f.Count) pictures"; $n=[math]::Min(6,$f.Count-$From); $a=@(); $c=''; $l=@(); for($i=0;$i -lt $n;$i++){ $a+='-i'; $a+=$f[$From+$i].FullName; $c+="[$i]$($Crop)scale=960:540[s$i];"; $l+="$(($i%2)*960)_$([math]::Floor($i/2)*540)" }; ffmpeg -v error -y @a -filter_complex "$c$((0..($n-1) | ForEach-Object { "[s$_]" }) -join '')xstack=inputs=$($n):layout=$($l -join '|'):fill=black" sheet.png

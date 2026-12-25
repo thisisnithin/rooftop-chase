@@ -1,0 +1,1 @@
+param($d) $n=@(Get-ChildItem $d -Filter "ScreenShot*.png").Count; ffmpeg -y -loglevel error -start_number 0 -i "$d\ScreenShot%05d.png" -vf "scale=1280:-1,tile=2x$([math]::Ceiling($n/2))" -frames:v 1 "$d\sheet.png"

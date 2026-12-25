@@ -1,0 +1,3 @@
+param($Name,$Views,$Cmd='',$Pct=60)
+$f='C:\Users\nithi\AppData\Local\Temp\claude\s\694855720433\scratchpad\bot'; $o=@(& "$f\look.ps1" -Name $Name -Views $Views -Cmd $Cmd -Pct $Pct); $o | Where-Object { $_ -match 'took|view|Error|Failed|error' -and $_ -notmatch 'bind|8000|got away|too far' }
+$s=@(Get-ChildItem "$f\$Name\ScreenShot*.png" | Sort-Object Name); $n=$s.Count; if($n -gt 1){ $a=@(); $s | ForEach-Object { $a+='-i',$_.FullName }; $c=''; for($i=0;$i -lt $n;$i++){ $c+="[$i]scale=1280:720[s$i];" }; $l=(0..($n-1) | ForEach-Object { "$(($_%2)*1280)_$([math]::Floor($_/2)*720)" }) -join '|'; ffmpeg -v error -y @a -filter_complex "$c$((0..($n-1) | ForEach-Object { "[s$_]" }) -join '')xstack=inputs=$($n):layout=$($l):fill=black" "$f\$Name\sheet.png" }
